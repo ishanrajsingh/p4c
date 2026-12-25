@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "try-xdp-filter"
+
+on:
+  push:
+    branches: [try-xdp-filter]
+
+permissions:
+  contents: read
+
+jobs:
+  ptf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        hook: [tc, xdp]
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      INSTALL_PTF_EBPF_DEPENDENCIES: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_UBPF: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4TEST: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build
+        run: tools/ci-build.sh
+      - name: Existing kernel stack and wide key tests
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=head test.PassToKernelStackTest test.WideFieldTableSupport
+        working-directory: ./backends/ebpf/tests
+      - name: xdp-filter tests
+        if: success() || failure()
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} xdp_filter
+        working-directory: ./backends/ebpf/tests
