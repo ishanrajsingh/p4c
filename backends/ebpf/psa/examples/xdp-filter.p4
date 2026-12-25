@@ -10,13 +10,23 @@
  * on its Ethernet, IPv4 and IPv6 addresses and its TCP and UDP ports. By default, packets that
  * match a rule are dropped and all others go to the kernel stack. If FILT_MODE_DENY is defined,
  * packets that match a rule go to the kernel stack and all others are dropped.
+ *
+ * Unlike the original, this program does not look behind IPv6 extension headers, because the eBPF
+ * back end cannot skip a header of variable length.
  */
 
 #include <core.p4>
 #include <psa.p4>
 
+error {
+    UnsupportedArp,
+    InvalidIpv4HeaderLength,
+    InvalidUdpLength
+}
+
 const bit<8> PROTO_TCP = 6;
 const bit<8> PROTO_UDP = 17;
+const bit<8> PROTO_ICMPV6 = 58;
 const bit<16> ARP_REQUEST = 1;
 const bit<16> ARP_REPLY = 2;
 const bit<8> ND_SOLICITATION = 135;
@@ -25,6 +35,11 @@ const bit<8> ND_ADVERTISEMENT = 136;
 header ethernet_t {
     bit<48> dst_addr;
     bit<48> src_addr;
+    bit<16> ether_type;
+}
+
+header vlan_tag_t {
+    bit<16> tci;
     bit<16> ether_type;
 }
 
@@ -55,6 +70,25 @@ header ipv4_t {
     bit<32> dst_addr;
 }
 
+// The length of the options is a multiple of 4 bytes, up to 40 bytes. These headers add up to every
+// possible length.
+header ipv4_options_4_t {
+    bit<32> data;
+}
+
+header ipv4_options_8_t {
+    bit<64> data;
+}
+
+header ipv4_options_16_t {
+    bit<128> data;
+}
+
+header ipv4_options_32_t {
+    bit<128> data1;
+    bit<128> data2;
+}
+
 header ipv6_t {
     bit<4>   version;
     bit<8>   traffic_class;
@@ -77,20 +111,43 @@ header nd_target_t {
     bit<128> addr;
 }
 
-// The part that TCP and UDP have in common
-header ports_t {
+header tcp_t {
     bit<16> src_port;
     bit<16> dst_port;
+    bit<32> seq_no;
+    bit<32> ack_no;
+    bit<4>  data_offset;
+    bit<4>  res;
+    bit<8>  flags;
+    bit<16> window;
+    bit<16> checksum;
+    bit<16> urgent_ptr;
+}
+
+header udp_t {
+    bit<16> src_port;
+    bit<16> dst_port;
+    bit<16> length;
+    bit<16> checksum;
 }
 
 struct headers_t {
-    ethernet_t  ethernet;
-    arp_t       arp;
-    ipv4_t      ipv4;
-    ipv6_t      ipv6;
-    icmpv6_t    icmpv6;
-    nd_target_t nd_target;
-    ports_t     ports;
+    ethernet_t        ethernet;
+    vlan_tag_t        vlan1;
+    vlan_tag_t        vlan2;
+    vlan_tag_t        vlan3;
+    vlan_tag_t        vlan4;
+    arp_t             arp;
+    ipv4_t            ipv4;
+    ipv4_options_32_t ipv4_options_32;
+    ipv4_options_16_t ipv4_options_16;
+    ipv4_options_8_t  ipv4_options_8;
+    ipv4_options_4_t  ipv4_options_4;
+    ipv6_t            ipv6;
+    icmpv6_t          icmpv6;
+    nd_target_t       nd_target;
+    tcp_t             tcp;
+    udp_t             udp;
 }
 
 struct metadata_t {
@@ -99,6 +156,10 @@ struct metadata_t {
     bit<128> ipv6_src;
     bit<128> ipv6_dst;
     bit<8>   protocol;
+    bit<16>  src_port;
+    bit<16>  dst_port;
+    // Length of the IPv4 options in units of 4 bytes
+    bit<8>   options_len;
 }
 
 struct empty_t {
@@ -111,9 +172,61 @@ parser ingress_parser(packet_in packet,
                       in empty_t resubmit_meta,
                       in empty_t recirculate_meta) {
     state start {
+        // PSA does not specify the initial values of the metadata.
         meta.protocol = 0;
+        meta.src_port = 0;
+        meta.dst_port = 0;
+        meta.options_len = 0;
         packet.extract(hdr.ethernet);
         transition select(hdr.ethernet.ether_type) {
+            0x8100: parse_vlan1;
+            0x88a8: parse_vlan1;
+            0x0800: parse_ipv4;
+            0x0806: parse_arp;
+            0x86dd: parse_ipv6;
+            default: accept;
+        }
+    }
+
+    state parse_vlan1 {
+        packet.extract(hdr.vlan1);
+        transition select(hdr.vlan1.ether_type) {
+            0x8100: parse_vlan2;
+            0x88a8: parse_vlan2;
+            0x0800: parse_ipv4;
+            0x0806: parse_arp;
+            0x86dd: parse_ipv6;
+            default: accept;
+        }
+    }
+
+    state parse_vlan2 {
+        packet.extract(hdr.vlan2);
+        transition select(hdr.vlan2.ether_type) {
+            0x8100: parse_vlan3;
+            0x88a8: parse_vlan3;
+            0x0800: parse_ipv4;
+            0x0806: parse_arp;
+            0x86dd: parse_ipv6;
+            default: accept;
+        }
+    }
+
+    state parse_vlan3 {
+        packet.extract(hdr.vlan3);
+        transition select(hdr.vlan3.ether_type) {
+            0x8100: parse_vlan4;
+            0x88a8: parse_vlan4;
+            0x0800: parse_ipv4;
+            0x0806: parse_arp;
+            0x86dd: parse_ipv6;
+            default: accept;
+        }
+    }
+
+    state parse_vlan4 {
+        packet.extract(hdr.vlan4);
+        transition select(hdr.vlan4.ether_type) {
             0x0800: parse_ipv4;
             0x0806: parse_arp;
             0x86dd: parse_ipv6;
@@ -123,27 +236,62 @@ parser ingress_parser(packet_in packet,
 
     state parse_arp {
         packet.extract(hdr.arp);
+        verify(hdr.arp.hw_type == 1 && hdr.arp.proto_type == 0x0800 &&
+               hdr.arp.hw_len == 6 && hdr.arp.proto_len == 4, error.UnsupportedArp);
         transition accept;
     }
 
     state parse_ipv4 {
         packet.extract(hdr.ipv4);
+        verify(hdr.ipv4.ihl >= 5, error.InvalidIpv4HeaderLength);
         meta.protocol = hdr.ipv4.protocol;
-        transition select(hdr.ipv4.protocol) {
-            PROTO_TCP: parse_ports;
-            PROTO_UDP: parse_ports;
-            default: accept;
+        meta.options_len = (bit<8>) hdr.ipv4.ihl - 5;
+        transition select(meta.options_len) {
+            0: parse_l4;
+            8 &&& 8: parse_ipv4_options_32;
+            4 &&& 4: parse_ipv4_options_16;
+            2 &&& 2: parse_ipv4_options_8;
+            default: parse_ipv4_options_4;
         }
+    }
+
+    state parse_ipv4_options_32 {
+        packet.extract(hdr.ipv4_options_32);
+        transition select(meta.options_len) {
+            8: parse_l4;
+            2 &&& 2: parse_ipv4_options_8;
+            default: parse_ipv4_options_4;
+        }
+    }
+
+    state parse_ipv4_options_16 {
+        packet.extract(hdr.ipv4_options_16);
+        transition select(meta.options_len) {
+            4: parse_l4;
+            2 &&& 2: parse_ipv4_options_8;
+            default: parse_ipv4_options_4;
+        }
+    }
+
+    state parse_ipv4_options_8 {
+        packet.extract(hdr.ipv4_options_8);
+        transition select(meta.options_len) {
+            1 &&& 1: parse_ipv4_options_4;
+            default: parse_l4;
+        }
+    }
+
+    state parse_ipv4_options_4 {
+        packet.extract(hdr.ipv4_options_4);
+        transition parse_l4;
     }
 
     state parse_ipv6 {
         packet.extract(hdr.ipv6);
         meta.protocol = hdr.ipv6.next_header;
         transition select(hdr.ipv6.next_header) {
-            PROTO_TCP: parse_ports;
-            PROTO_UDP: parse_ports;
-            58: parse_icmpv6;
-            default: accept;
+            PROTO_ICMPV6: parse_icmpv6;
+            default: parse_l4;
         }
     }
 
@@ -161,8 +309,26 @@ parser ingress_parser(packet_in packet,
         transition accept;
     }
 
-    state parse_ports {
-        packet.extract(hdr.ports);
+    state parse_l4 {
+        transition select(meta.protocol) {
+            PROTO_TCP: parse_tcp;
+            PROTO_UDP: parse_udp;
+            default: accept;
+        }
+    }
+
+    state parse_tcp {
+        packet.extract(hdr.tcp);
+        meta.src_port = hdr.tcp.src_port;
+        meta.dst_port = hdr.tcp.dst_port;
+        transition accept;
+    }
+
+    state parse_udp {
+        packet.extract(hdr.udp);
+        verify(hdr.udp.length >= 8, error.InvalidUdpLength);
+        meta.src_port = hdr.udp.src_port;
+        meta.dst_port = hdr.udp.dst_port;
         transition accept;
     }
 }
@@ -189,11 +355,12 @@ control ingress(inout headers_t hdr,
     FILTER_TABLE(ipv4_src, meta.ipv4_src : exact;, 10000)
     FILTER_TABLE(ipv6_dst, meta.ipv6_dst : exact;, 10000)
     FILTER_TABLE(ipv6_src, meta.ipv6_src : exact;, 10000)
-    FILTER_TABLE(port_dst, hdr.ports.dst_port : exact; meta.protocol : exact;, 65536)
-    FILTER_TABLE(port_src, hdr.ports.src_port : exact; meta.protocol : exact;, 65536)
+    FILTER_TABLE(port_dst, meta.dst_port : exact; meta.protocol : exact;, 65536)
+    FILTER_TABLE(port_src, meta.src_port : exact; meta.protocol : exact;, 65536)
 
     apply {
         bool match = false;
+        bool malformed = istd.parser_error != error.NoError;
 
         if (eth_dst.apply().hit) {
             match = true;
@@ -201,7 +368,7 @@ control ingress(inout headers_t hdr,
             match = true;
         }
 
-        if (!match) {
+        if (!match && !malformed) {
             if (hdr.ipv4.isValid()) {
                 meta.ipv4_dst = hdr.ipv4.dst_addr;
                 meta.ipv4_src = hdr.ipv4.src_addr;
@@ -250,7 +417,7 @@ control ingress(inout headers_t hdr,
             }
         }
 
-        if (!match && hdr.ports.isValid()) {
+        if (!match && !malformed && (hdr.tcp.isValid() || hdr.udp.isValid())) {
             if (port_dst.apply().hit) {
                 match = true;
             } else if (port_src.apply().hit) {
@@ -263,7 +430,7 @@ control ingress(inout headers_t hdr,
 #ifdef FILT_MODE_DENY
         ostd.drop = !match;
 #else
-        ostd.drop = match;
+        ostd.drop = match || malformed;
 #endif
     }
 }
@@ -277,12 +444,21 @@ control ingress_deparser(packet_out packet,
                          in psa_ingress_output_metadata_t istd) {
     apply {
         packet.emit(hdr.ethernet);
+        packet.emit(hdr.vlan1);
+        packet.emit(hdr.vlan2);
+        packet.emit(hdr.vlan3);
+        packet.emit(hdr.vlan4);
         packet.emit(hdr.arp);
         packet.emit(hdr.ipv4);
+        packet.emit(hdr.ipv4_options_32);
+        packet.emit(hdr.ipv4_options_16);
+        packet.emit(hdr.ipv4_options_8);
+        packet.emit(hdr.ipv4_options_4);
         packet.emit(hdr.ipv6);
         packet.emit(hdr.icmpv6);
         packet.emit(hdr.nd_target);
-        packet.emit(hdr.ports);
+        packet.emit(hdr.tcp);
+        packet.emit(hdr.udp);
     }
 }
 

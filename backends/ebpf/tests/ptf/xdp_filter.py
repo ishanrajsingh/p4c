@@ -6,36 +6,70 @@
 """Packet tests for the P4 version of xdp-filter.
 
 The cases follow xdp-filter/tests/test-xdp-filter.sh. A packet that passes the filter goes to the
-kernel stack of the switch, which routes it to port 1 or answers ARP and neighbor solicitations. A
-packet that is dropped produces nothing.
+kernel stack of the switch. The stack routes it to port 1, answers it, or updates its neighbor
+table. A packet that is dropped has no effect.
 """
 
 from common import *
-from scapy.layers.inet import IP, TCP, UDP
-from scapy.layers.inet6 import ICMPv6ND_NS, ICMPv6NDOptSrcLLAddr, IPv6
-from scapy.layers.l2 import ARP, Ether
+from scapy.layers.inet import IP, TCP, UDP, IPOption_NOP
+from scapy.layers.inet6 import (
+    ICMPv6ND_NA,
+    ICMPv6ND_NS,
+    ICMPv6NDOptDstLLAddr,
+    ICMPv6NDOptSrcLLAddr,
+    IPv6,
+)
+from scapy.layers.l2 import ARP, Dot1Q, Ether
 
 SWITCH_MAC, HOST_MAC = "00:00:00:00:00:01", "02:00:00:00:00:cc"
 SWITCH4, HOST4, REMOTE4 = "10.0.0.1", "10.0.0.2", "20.0.0.15"
 SWITCH6, HOST6, REMOTE6 = "fc00:1::1", "fc00:1::2", "fc00:2::15"
 NEXT_HOP = "02:00:00:00:00:aa"
+# Neighbors whose MAC address changes from OLD_MAC to HOST_MAC
+NEIGHBOR4, NEIGHBOR6, OLD_MAC = "10.0.0.77", "fc00:1::77", "02:00:00:00:00:01"
+# Addresses in a VLAN and in a VLAN inside a provider VLAN
+VLAN_SWITCH4, VLAN_HOST4 = "10.0.5.1", "10.0.5.2"
+QINQ_SWITCH4, QINQ_HOST4 = "10.0.7.1", "10.0.7.2"
 PORT = 10000
 ETH = Ether(dst=SWITCH_MAC, src=HOST_MAC)
 
 
-def v4(proto=TCP, dport=PORT, sport=1234):
-    return ETH / IP(src=HOST4, dst=REMOTE4) / proto(sport=sport, dport=dport) / ("x" * 40)
+def v4(proto=TCP, dport=PORT, sport=1234, option_words=0):
+    ip = IP(src=HOST4, dst=REMOTE4, options=[IPOption_NOP()] * (4 * option_words))
+    return ETH / ip / proto(sport=sport, dport=dport) / ("x" * 40)
 
 
 def v6(proto=TCP, dport=PORT, sport=1234):
     return ETH / IPv6(src=HOST6, dst=REMOTE6) / proto(sport=sport, dport=dport) / ("x" * 40)
 
 
-def arp():
+def arp(tags=(), src=HOST4, dst=SWITCH4, **fields):
+    pkt = Ether(dst="ff:ff:ff:ff:ff:ff", src=HOST_MAC)
+    for tpid, vlan in tags:
+        pkt.lastlayer().setfieldval("type", tpid)
+        pkt = pkt / Dot1Q(vlan=vlan)
+    return pkt / ARP(op=1, hwsrc=HOST_MAC, psrc=src, pdst=dst, **fields) / ("\0" * 18)
+
+
+def arp_vlan():
+    return arp([(0x8100, 5)], VLAN_HOST4, VLAN_SWITCH4)
+
+
+def arp_qinq():
+    return arp([(0x88A8, 6), (0x8100, 7)], QINQ_HOST4, QINQ_SWITCH4)
+
+
+def arp_reply():
+    reply = ARP(op=2, hwsrc=HOST_MAC, psrc=NEIGHBOR4, hwdst=SWITCH_MAC, pdst=SWITCH4)
+    return ETH / reply / ("\0" * 18)
+
+
+def nd_advertisement():
     return (
-        Ether(dst="ff:ff:ff:ff:ff:ff", src=HOST_MAC)
-        / ARP(op=1, hwsrc=HOST_MAC, psrc=HOST4, pdst=SWITCH4)
-        / ("\0" * 18)
+        ETH
+        / IPv6(src=HOST6, dst=SWITCH6, hlim=255)
+        / ICMPv6ND_NA(R=0, S=1, O=1, tgt=NEIGHBOR6)
+        / ICMPv6NDOptDstLLAddr(lladdr=HOST_MAC)
     )
 
 
@@ -50,6 +84,7 @@ def nd():
 
 class XdpFilterTest(P4EbpfTest):
     p4_file_path = "../psa/examples/xdp-filter.p4"
+    p4info_reference_file_path = "../psa/examples/xdp-filter.p4info.txtpb"
     # True if a packet that matches no rule goes to the kernel stack
     default_pass = True
 
@@ -61,6 +96,7 @@ class XdpFilterTest(P4EbpfTest):
             "sysctl -w net.ipv6.conf.eth1.disable_ipv6=0",
             "sysctl -w net.ipv6.conf.eth0.accept_dad=0",
             "sysctl -w net.ipv6.conf.all.forwarding=1",
+            "sysctl -w net.ipv4.neigh.eth0.locktime=0",
             "ip addr replace {}/24 dev eth0".format(SWITCH4),
             "ip addr replace {}/64 dev eth0 nodad".format(SWITCH6),
             "ip route replace {}/32 dev eth1".format(REMOTE4),
@@ -69,10 +105,21 @@ class XdpFilterTest(P4EbpfTest):
             "ip neigh replace {} lladdr {} dev eth1 nud permanent".format(REMOTE6, NEXT_HOP),
             "ip neigh replace {} lladdr {} dev eth0 nud permanent".format(HOST4, HOST_MAC),
             "ip neigh replace {} lladdr {} dev eth0 nud permanent".format(HOST6, HOST_MAC),
+            "ip link add link eth0 name eth0.5 type vlan id 5",
+            "ip addr add {}/24 dev eth0.5".format(VLAN_SWITCH4),
+            "ip link set dev eth0.5 up",
+            "ip link add link eth0 name eth0.6 type vlan proto 802.1ad id 6",
+            "ip link set dev eth0.6 up",
+            "ip link add link eth0.6 name eth0.6.7 type vlan id 7",
+            "ip addr add {}/24 dev eth0.6.7".format(QINQ_SWITCH4),
+            "ip link set dev eth0.6.7 up",
         ):
             self.exec_ns_cmd(cmd, "Cannot configure the switch")
 
     def tearDown(self):
+        self.exec_ns_cmd("ip link del dev eth0.6.7")
+        self.exec_ns_cmd("ip link del dev eth0.6")
+        self.exec_ns_cmd("ip link del dev eth0.5")
         self.exec_ns_cmd("ip addr flush dev eth0")
         self.exec_ns_cmd("ip route flush dev eth1")
         self.exec_ns_cmd("ip -6 route flush dev eth1")
@@ -80,11 +127,34 @@ class XdpFilterTest(P4EbpfTest):
         self.exec_ns_cmd("sysctl -w net.ipv6.conf.all.disable_ipv6=1")
         super().tearDown()
 
+    def updates_neighbor(self, pkt, address):
+        """Send the packet and return whether the kernel stack learned the MAC address from it."""
+        self.exec_ns_cmd(
+            "ip neigh replace {} lladdr {} dev eth0 nud stale".format(address, OLD_MAC),
+            "Cannot add a neighbor",
+        )
+        testutils.send_packet(self, PORT0, pkt)
+        deadline = time.time() + 1
+        while time.time() < deadline:
+            _, stdout, _ = self.exec_ns_cmd("ip neigh show {} dev eth0".format(address))
+            if HOST_MAC in stdout.decode():
+                return True
+            time.sleep(0.1)
+        return False
+
     def passes(self, pkt):
         """Send the packet to port 0 and return whether the kernel stack handled it."""
         pkt = Ether(bytes(pkt))
+        if ARP in pkt and pkt[ARP].op == 2:
+            return self.updates_neighbor(pkt, NEIGHBOR4)
+        if ICMPv6ND_NA in pkt:
+            return self.updates_neighbor(pkt, NEIGHBOR6)
         if ARP in pkt:
-            port, done = PORT0, lambda p: ARP in p and p[ARP].op == 2 and p[ARP].psrc == SWITCH4
+
+            def done(p):
+                return ARP in p and p[ARP].op == 2 and p[ARP].psrc == pkt[ARP].pdst
+
+            port = PORT0
         elif ICMPv6ND_NS in pkt:
             port, done = PORT0, lambda p: IPv6 in p and p[IPv6].src == SWITCH6 and p[IPv6].nh == 58
         else:
@@ -142,22 +212,61 @@ class Ipv4Rules(XdpFilterTest):
     def runTest(self):
         self.check_rule("ipv4_dst", [REMOTE4], [v4()], [v6(), arp()])
         self.check_rule("ipv4_src", [HOST4], [v4(), arp()], [v6()])
-        # The target of an ARP request counts as a destination.
-        self.check_rule("ipv4_dst", [SWITCH4], [arp()], [v4()])
+        # The target of an ARP request counts as a destination, that of a reply as a source.
+        self.check_rule("ipv4_dst", [SWITCH4], [arp()], [v4(), arp_reply()])
+        self.check_rule("ipv4_src", [SWITCH4], [arp_reply()], [arp()])
+        self.check_rule("ipv4_src", [NEIGHBOR4], [arp_reply()], [arp()])
 
 
 class Ipv6Rules(XdpFilterTest):
     def runTest(self):
         self.check_rule("ipv6_dst", [REMOTE6], [v6()], [v4(), nd()])
         self.check_rule("ipv6_src", [HOST6], [v6(), nd()], [v4()])
-        # The target of a neighbor solicitation counts as a destination.
-        self.check_rule("ipv6_dst", [SWITCH6], [nd()], [v6()])
+        # The target of a neighbor solicitation counts as a destination, that of an advertisement
+        # as a source.
+        self.check_rule("ipv6_dst", [SWITCH6], [nd(), nd_advertisement()], [v6()])
+        self.check_rule("ipv6_src", [NEIGHBOR6], [nd_advertisement()], [nd()])
+        self.check_rule("ipv6_dst", [NEIGHBOR6], [], [nd_advertisement()])
 
 
 class EthernetRules(XdpFilterTest):
     def runTest(self):
         self.check_rule("eth_dst", [SWITCH_MAC], [v4(), v6()], [arp()])
         self.check_rule("eth_src", [HOST_MAC], [v4(), v6(), arp()])
+
+
+class VlanTags(XdpFilterTest):
+    """The rules apply to the packet behind the VLAN tags."""
+
+    def runTest(self):
+        for pkt, src, dst in (
+            (arp_vlan(), VLAN_HOST4, VLAN_SWITCH4),
+            (arp_qinq(), QINQ_HOST4, QINQ_SWITCH4),
+        ):
+            self.check_rule("ipv4_src", [src], [pkt], [arp()])
+            self.check_rule("ipv4_dst", [dst], [pkt], [arp()])
+            self.check_rule("eth_src", [HOST_MAC], [pkt])
+
+
+class Ipv4Options(XdpFilterTest):
+    """The ports are found behind IPv4 options of every length."""
+
+    def runTest(self):
+        packets = [v4(option_words=n) for n in range(11)]
+        others = [v4(option_words=n, dport=PORT + 1) for n in (1, 10)]
+        self.check_rule("port_dst", [PORT, 6], packets, others)
+
+
+class MalformedPackets(XdpFilterTest):
+    """Malformed packets are dropped in both modes, unless a rule on the MAC address accepts them."""
+
+    def runTest(self):
+        self.table_add("ingress_ipv4_src", key=[HOST4], action=1)
+        self.assertEqual(self.passes(arp()), not self.default_pass)
+        self.assertFalse(self.passes(arp(hwlen=7)))
+        self.table_delete("ingress_ipv4_src", key=[HOST4])
+        self.assertEqual(self.passes(arp()), self.default_pass)
+        self.assertFalse(self.passes(arp(hwlen=7)))
 
 
 class DenyMode:
@@ -178,4 +287,16 @@ class Ipv6RulesDeny(DenyMode, Ipv6Rules):
 
 
 class EthernetRulesDeny(DenyMode, EthernetRules):
+    pass
+
+
+class VlanTagsDeny(DenyMode, VlanTags):
+    pass
+
+
+class Ipv4OptionsDeny(DenyMode, Ipv4Options):
+    pass
+
+
+class MalformedPacketsDeny(DenyMode, MalformedPackets):
     pass
