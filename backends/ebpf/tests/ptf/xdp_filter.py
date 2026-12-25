@@ -89,6 +89,11 @@ class XdpFilterTest(P4EbpfTest):
     default_pass = True
 
     def setUp(self):
+        # To pass a packet to the kernel stack, an XDP program in this mode puts the parsed headers
+        # in front of the packet. The headers of this program do not fit in the headroom.
+        # In combination with XDP, the compiler replaces "meta" with "head".
+        if self.is_xdp_test() and self.xdp2tc_mode() != "cpumap":
+            self.skipTest("the headers do not fit in the XDP headroom")
         super().setUp()
         for cmd in (
             "sysctl -w net.ipv6.conf.all.disable_ipv6=0",
@@ -133,6 +138,8 @@ class XdpFilterTest(P4EbpfTest):
             "ip neigh replace {} lladdr {} dev eth0 nud stale".format(address, OLD_MAC),
             "Cannot add a neighbor",
         )
+        # The stack ignores ARP replies that arrive right after a change of the entry.
+        time.sleep(0.1)
         testutils.send_packet(self, PORT0, pkt)
         deadline = time.time() + 1
         while time.time() < deadline:
