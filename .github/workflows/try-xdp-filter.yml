@@ -45,3 +45,11 @@ jobs:
         if: success() || failure()
         run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }} xdp_filter
         working-directory: ./backends/ebpf/tests
+      - name: Metadata at the headroom limit (216 bytes)
+        if: success() || failure()
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }} try_headroom.AtLimit
+        working-directory: ./backends/ebpf/tests
+      - name: Metadata over the headroom limit (224 bytes)
+        if: success() || failure()
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }} try_headroom.OverLimit
+        working-directory: ./backends/ebpf/tests
