@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "xdp-filter-bench"
+
+on:
+  push:
+    branches: [xdp-filter-bench]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: xdp-project/xdp-tools
+          ref: c6ce277c4e5377577ed1dab21679f8a8046d25ee
+          path: xdp-tools
+      - run: sudo apt-get update -q && sudo apt-get install -qy clang-18 llvm-18 libbpf-dev
+      - run: sudo bash bench/run.sh xdp-tools . 400000
