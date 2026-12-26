@@ -8,7 +8,8 @@ CL="clang-18 -target bpf -O2 -g -c -emit-llvm -I/usr/include/x86_64-linux-gnu"; 
 llcs() { $LLC -march=bpf -mcpu=generic -filetype=obj -o out/$1.o out/$1.bc; $LLC -march=bpf -mcpu=v3 -filetype=obj -o out/$1_v3.o out/$1.bc; }
 $CL -Wall -I$T/headers -I$T/xdp-filter -o out/orig.bc $T/xdp-filter/xdpfilt_alw_all.c; llcs orig
 $CL -o out/base.bc base.c; llcs base
-for v in tc head cpumap; do $CL -w -D__KERNEL__ -D__ASM_SYSREG_H -DBTF -Iinc -I$P/backends/ebpf/runtime -o out/$v.bc gen/$v.c; llcs $v; done
+python3 proto.py
+for v in tc head cpumap tc_ok tc_ok_nowrite head_direct; do $CL -w -D__KERNEL__ -D__ASM_SYSREG_H -DBTF -Iinc -I$P/backends/ebpf/runtime -o out/$v.bc gen/$v.c; llcs $v; done
 cc -O2 -Wall -o out/bench bench.c -lbpf
 ip link del bb0 2>/dev/null || true; ip link add bb0 numtxqueues 1 numrxqueues 1 type veth peer name bb1 numtxqueues 1 numrxqueues 1
 sysctl -qw net.ipv6.conf.bb0.disable_ipv6=1 net.ipv6.conf.bb1.disable_ipv6=1; ip link set bb0 up; ip link set bb1 up

@@ -24,10 +24,12 @@ struct build { const char *name, *file, *xdp, *tc; int kind; /* 0 base, 1 C, 2 P
 	struct bpf_object *o; struct bpf_program *px, *pt; };
 static struct build B[] = {
 	{"base_pass", "base.o", "base_pass", 0, 0}, {"base_drop", "base.o", "base_drop", 0, 0},
-	{"C", "orig.o", "xdpfilt_alw_all", 0, 1}, {"C_v3", "orig_v3.o", "xdpfilt_alw_all", 0, 1},
-	{"P4_tc", "tc.o", "xdp_func", "tc_ingress_func", 2}, {"P4_tc_v3", "tc_v3.o", "xdp_func", "tc_ingress_func", 2},
-	{"P4_xdp_head", "head.o", "xdp_ingress_func", "tc_ingress_func", 2}, {"P4_xdp_head_v3", "head_v3.o", "xdp_ingress_func", "tc_ingress_func", 2},
-	{"P4_xdp_cpumap", "cpumap.o", "xdp_ingress_func", "tc_ingress_func", 2}, {"P4_xdp_cpumap_v3", "cpumap_v3.o", "xdp_ingress_func", "tc_ingress_func", 2},
+	{"C", "orig.o", "xdpfilt_alw_all", 0, 1},
+	{"P4_tc", "tc.o", "xdp_func", "tc_ingress_func", 2}, {"P4_xdp_head", "head.o", "xdp_ingress_func", "tc_ingress_func", 2},
+	{"P4_xdp_cpumap", "cpumap.o", "xdp_ingress_func", "tc_ingress_func", 2},
+	/* prototypes of compiler changes */
+	{"tc_ok", "tc_ok.o", "xdp_func", "tc_ingress_func", 2}, {"tc_ok_nowrite", "tc_ok_nowrite.o", "xdp_func", "tc_ingress_func", 2},
+	{"head_direct", "head_direct.o", "xdp_ingress_func", "tc_ingress_func", 2},
 };
 #define NB (int)(sizeof(B) / sizeof(B[0]))
 enum { PASS4, PASS6, PASS4_10K, PASS6_10K, DROP_MAC, DROP_IP4, DROP_IP6, DROP_PORT, NS };
@@ -101,7 +103,7 @@ static u64 verdict(struct build *b, bool drop)
 static u64 otherhost(void)
 {
 	char buf[16384]; FILE *f = popen("ip -j -s -s link show dev " DEV, "r"); size_t n = fread(buf, 1, sizeof(buf) - 1, f); buf[n] = 0; pclose(f);
-	char *p = strstr(buf, "otherhost_dropped"); return p ? strtoull(strchr(p, ':') + 1, 0, 10) : 0;
+	char *p = strstr(buf, "\"otherhost\""); return p ? strtoull(strchr(p, ':') + 1, 0, 10) : 0;
 }
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e9 + t.tv_nsec; }
 static double run(struct build *b, int s, u32 n, int batch)
