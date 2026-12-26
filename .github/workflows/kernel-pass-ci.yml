@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "kernel-pass-ci"
+
+on:
+  push:
+    branches: [kernel-pass-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  ptf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        hook: [tc, xdp]
+        mode: [head, cpumap, meta]
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      INSTALL_PTF_EBPF_DEPENDENCIES: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_UBPF: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4TEST: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build
+        run: tools/ci-build.sh
+      - name: All eBPF packet tests
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }}
+        working-directory: ./backends/ebpf/tests
+      - name: The new test must fail without the checks
+        if: matrix.mode == 'head'
+        run: |
+          F=backends/ebpf/psa/ebpfPipeline.cpp; cp $F /tmp/good.cpp
+          T="sudo -E env PATH=$PATH uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }} test.PassToKernelStackRewritePSATest"
+          mutant() {
+            if cmp -s $F /tmp/good.cpp; then echo "no change"; exit 1; fi
+            uv run cmake --build build -- -j $(nproc) > /tmp/build.log 2>&1 && sudo -E env PATH="$PATH" uv run cmake --install build >> /tmp/build.log 2>&1 || { tail -20 /tmp/build.log; exit 1; }
+            echo "MUTANT $1"
+            if (cd backends/ebpf/tests && $T) > /tmp/t.log 2>&1; then echo "MUTANT $1 SURVIVED"; exit 1; fi
+            grep -E 'Error|^FAILED|^Ran' /tmp/t.log; grep -q AssertionError /tmp/t.log || { tail -40 /tmp/t.log; exit 1; }
+          }
+          sed 's/"load_dword(ebpf_eth, 0) >> 16 == ebpf_origDstMac) "/"1) "/' /tmp/good.cpp > $F; mutant no-mac-check
+          sed 's/"ebpf_eth->h_proto == skb->protocol \&\& "/""/' /tmp/good.cpp > $F; mutant no-ethertype-check
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: xdp-project/xdp-tools
+          ref: c6ce277c4e5377577ed1dab21679f8a8046d25ee
+          path: xdp-tools
+      - run: sudo apt-get update -q && sudo apt-get install -qy clang-18 llvm-18 libbpf-dev libc6-dev-i386
+      - run: sudo bash bench/run.sh xdp-tools . 400000
