@@ -10,7 +10,7 @@ $CL -Wall -I$T/headers -I$T/xdp-filter -o out/orig.bc $T/xdp-filter/xdpfilt_alw_
 $CL -o out/base.bc base.c; llcs base
 for v in tc head cpumap; do $CL -w -D__KERNEL__ -D__ASM_SYSREG_H -DBTF -Iinc -I$P/backends/ebpf/runtime -o out/$v.bc gen/$v.c; llcs $v; done
 cc -O2 -Wall -o out/bench bench.c -lbpf
-ip link del bb0 2>/dev/null || true; ip link add bb0 numtxqueues 1 numrxqueues 1 type veth peer name bb1
+ip link del bb0 2>/dev/null || true; ip link add bb0 numtxqueues 1 numrxqueues 1 type veth peer name bb1 numtxqueues 1 numrxqueues 1
 sysctl -qw net.ipv6.conf.bb0.disable_ipv6=1 net.ipv6.conf.bb1.disable_ipv6=1; ip link set bb0 up; ip link set bb1 up
 uname -r; grep -m1 'model name' /proc/cpuinfo; nproc; cat /proc/sys/net/core/bpf_jit_enable
 cd out; ./bench ${3:-400000}
