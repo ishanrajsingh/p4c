@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "xdp-kernel-metadata-ci"
+
+on:
+  push:
+    branches: [xdp-kernel-metadata-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  ptf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        hook: [tc, xdp]
+        mode: [head, cpumap, meta]
+        with: [""]
+        include:
+          - {hook: xdp, mode: head, with: ebpf-kernel-pass-redirect}
+          - {hook: xdp, mode: cpumap, with: ebpf-kernel-pass-redirect}
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      INSTALL_PTF_EBPF_DEPENDENCIES: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_UBPF: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4TEST: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Merge the other branch
+        if: matrix.with != ''
+        run: |
+          git config user.name ci; git config user.email ci@localhost
+          git merge --no-edit origin/${{ matrix.with }}
+      - name: Build
+        run: tools/ci-build.sh
+      - name: All eBPF packet tests
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }}
+        working-directory: ./backends/ebpf/tests
+      - name: The new test must fail with the old compiler
+        if: matrix.mode == 'head' && matrix.hook == 'xdp' && matrix.with == ''
+        run: |
+          git fetch -q --depth=1 https://github.com/p4lang/p4c 01eb23a2f1d1bca2c4501b90507a98002be7c1b4
+          git checkout -q FETCH_HEAD -- backends/ebpf/psa
+          uv run cmake --build build -- -j $(nproc) > /tmp/build.log 2>&1 && sudo -E env PATH="$PATH" uv run cmake --install build >> /tmp/build.log 2>&1 || { tail -20 /tmp/build.log; exit 1; }
+          cd backends/ebpf/tests
+          if sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=xdp --xdp2tc=head test.PassToKernelStackLargeHeadersPSATest > /tmp/t.log 2>&1; then echo "OLD COMPILER PASSED"; exit 1; fi
+          grep -E 'Error|^FAILED|^Ran' /tmp/t.log; grep -q AssertionError /tmp/t.log || { tail -40 /tmp/t.log; exit 1; }
