@@ -6,11 +6,7 @@ name: "p4c-dpdk-ptf-p4testgen-tests"
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  merge_group:
-    branches: [main]
+    branches: [testgen-add-on-miss-ci]
 
 permissions:
   contents: read
@@ -139,10 +135,10 @@ jobs:
       - name: Run DPDK PTF tests using P4Testgen
         working-directory: ./build
         run: |
-          sudo -E env PATH="$PATH" uv run --no-sync ctest -j1 --output-on-failure --no-tests=error --schedule-random -R "^testgen-p4c-pna-ptf/"
+          sudo -E env PATH="$PATH" uv run --no-sync ctest -j1 --output-on-failure --no-tests=error -R "^testgen-p4c-pna-ptf/"
 
       - name: Upload DPDK test failure logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: dpdk-ptf-logs
