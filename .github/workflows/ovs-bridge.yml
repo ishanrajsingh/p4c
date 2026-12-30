@@ -1,0 +1,32 @@
+name: ovs-bridge
+on:
+  push:
+    branches: [ovs-openflow]
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openvswitch-switch ethtool >/dev/null
+          sudo pip3 install --break-system-packages -q ptf==0.12.0 scapy==2.8.0
+          docker pull -q p4lang/p4c:latest
+          ovs-vswitchd --version | head -1
+          sudo modprobe openvswitch && echo "kernel module loaded" || true
+      - name: Bridge
+        run: |
+          for t in p4test p4c-ubpf; do
+            printf '#!/bin/sh\nexec docker run --rm -v %s:%s -w "$PWD" p4lang/p4c:latest %s "$@"\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" $t | sudo tee /usr/local/bin/$t >/dev/null
+            sudo chmod +x /usr/local/bin/$t
+          done
+          sudo env P4TEST=p4test P4C_UBPF=p4c-ubpf RUNTIME=$GITHUB_WORKSPACE/backends/ubpf/runtime \
+            P4INCLUDE="-I $GITHUB_WORKSPACE/p4include -I $GITHUB_WORKSPACE/backends/ubpf/p4include" ovs-bridge/run.sh
+      - name: Logs
+        if: failure()
+        run: |
+          sudo tail -50 /var/log/openvswitch/ovs-vswitchd.log; cat ovs-bridge/ptf.log | tail -50; sudo ovs-ofctl -O OpenFlow14 dump-flows br0

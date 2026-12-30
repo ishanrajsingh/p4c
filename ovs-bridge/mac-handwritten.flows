@@ -1,0 +1,6 @@
+priority=2,in_port=2,dl_src=02:00:00:00:00:01 actions=mod_dl_dst:02:aa:00:00:00:01,in_port
+priority=1,dl_src=02:00:00:00:00:01 actions=mod_dl_dst:02:aa:00:00:00:01,output:2
+priority=2,in_port=3,dl_src=02:00:00:00:00:02 actions=mod_dl_dst:02:aa:00:00:00:02,in_port
+priority=1,dl_src=02:00:00:00:00:02 actions=mod_dl_dst:02:aa:00:00:00:02,output:3
+priority=2,in_port=1,dl_src=02:00:00:00:00:03 actions=mod_dl_dst:02:aa:00:00:00:03,in_port
+priority=1,dl_src=02:00:00:00:00:03 actions=mod_dl_dst:02:aa:00:00:00:03,output:1

@@ -1,0 +1,2 @@
+table_add map_ports set_out_port 1 => 2
+table_add map_ports set_out_port 2 => 1

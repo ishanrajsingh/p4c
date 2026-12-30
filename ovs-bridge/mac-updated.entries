@@ -1,0 +1,5 @@
+table_add fwd forward 02:00:00:00:00:01 => 3 02:bb:00:00:00:01
+table_add fwd forward 02:00:00:00:00:03 => 1 02:aa:00:00:00:03
+table_add fwd forward 02:00:00:00:00:04 => 2 02:bb:00:00:00:04
+table_add fwd NoAction 02:00:00:00:00:05 =>
+table_add fwd forward 02:00:00:00:00:06 => 2 02:bb:00:00:00:06
