@@ -112,6 +112,18 @@ void UbpfTarget::emitUbpfHelpers(EBPF::CodeBuilder *builder) const {
         "#define write_byte(base, offset, v) do { "
         "*(uint8_t*)((base) + (offset)) = (v); "
         "} while (0)");
+    builder->appendLine(
+        "#define write_half(base, offset, v) do { "
+        "*(uint16_t*)((base) + (offset)) = (v); "
+        "} while (0)");
+    builder->appendLine(
+        "#define write_word(base, offset, v) do { "
+        "*(uint32_t*)((base) + (offset)) = (v); "
+        "} while (0)");
+    builder->appendLine(
+        "#define write_dword(base, offset, v) do { "
+        "*(uint64_t*)((base) + (offset)) = (v); "
+        "} while (0)");
     builder->newline();
     builder->append(
         "static uint32_t\n"

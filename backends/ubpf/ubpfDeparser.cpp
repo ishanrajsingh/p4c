@@ -111,6 +111,41 @@ void UBPFDeparserTranslationVisitor::compileEmitField(const IR::Expression *expr
 
     unsigned widthToEmit = et->widthInBits();
 
+    auto program = deparser->program;
+
+    if (alignment == 0 && widthToEmit % 8 == 0 && widthToEmit <= 64) {
+        // The field is made of whole bytes, so write it with as few stores as possible. The C
+        // compiler does not merge the stores of single bytes.
+        unsigned left = widthToEmit;
+        while (left > 0) {
+            unsigned storeSize = left >= 64 ? 64 : left >= 32 ? 32 : left >= 16 ? 16 : 8;
+            const char *write = storeSize == 64   ? "write_dword"
+                                : storeSize == 32 ? "write_word"
+                                : storeSize == 16 ? "write_half"
+                                                  : "write_byte";
+            const char *convert = storeSize == 64   ? "htonll"
+                                  : storeSize == 32 ? "htonl"
+                                  : storeSize == 16 ? "bpf_htons"
+                                                    : "";
+            unsigned offset = (widthToEmit - left) / 8;
+            left -= storeSize;
+            builder->emitIndent();
+            builder->appendFormat("%s(%s, BYTES(%s) + %d, %s(", write,
+                                  program->packetStartVar.c_str(), program->offsetVar.c_str(),
+                                  offset, convert);
+            visit(expr);
+            builder->appendFormat(".%v", field);
+            if (left != 0) builder->appendFormat(" >> %d", left);
+            builder->append("))");
+            builder->endOfStatement(true);
+        }
+        builder->emitIndent();
+        builder->appendFormat("%s += %d", program->offsetVar.c_str(), widthToEmit);
+        builder->endOfStatement(true);
+        builder->newline();
+        return;
+    }
+
     unsigned loadSize = 0;
     cstring swap = ""_cs;
     if (widthToEmit <= 8) {
@@ -143,7 +178,6 @@ void UBPFDeparserTranslationVisitor::compileEmitField(const IR::Expression *expr
         builder->endOfStatement(true);
     }
 
-    auto program = deparser->program;
     unsigned bitsInFirstByte = widthToEmit % 8;
     if (bitsInFirstByte == 0) bitsInFirstByte = 8;
     unsigned bitsInCurrentByte = bitsInFirstByte;
