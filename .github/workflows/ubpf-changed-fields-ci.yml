@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "ubpf-changed-fields-ci"
+
+on:
+  push:
+    branches: [ubpf-changed-fields-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Build
+        run: tools/ci-build.sh
+      - name: uBPF and eBPF tests
+        run: |
+          sudo -E env PATH="$PATH" uv run ctest --test-dir build -j $(nproc) -R 'ubpf|ebpf' --output-on-failure > /tmp/ctest.log 2>&1 || r=$?
+          grep -E 'emit-twice|unchanged|moved-headers|extern|tests passed|Failed' /tmp/ctest.log
+          [ "${r:-0}" = 0 ] || { tail -150 /tmp/ctest.log; exit 1; }
+      - name: Random programs
+        if: "!cancelled()"
+        run: |
+          c=$PWD/build/backends/ubpf/p4c-ubpf
+          python3 ubpf-bench/fuzz.py $c $c 20000 800 | tee /tmp/fuzz.log
+          grep -q "'programs': 7[0-9][0-9]\|'programs': 800" /tmp/fuzz.log
+          ! grep new_wrong /tmp/fuzz.log
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git clone -q https://github.com/iovisor/ubpf.git $HOME/ubpf
+          git -C $HOME/ubpf checkout -q 26ef162fc415c5d6a495290894ba29d436f7715a
+          for r in OFF ON; do
+            cmake -S $HOME/ubpf -B $HOME/ubpf/build-$r -DCMAKE_BUILD_TYPE=Release -DUBPF_SKIP_EXTERNAL=ON -DUBPF_ENABLE_TESTS=OFF -DUBPF_DISABLE_RETPOLINES=$r > /dev/null
+            cmake --build $HOME/ubpf/build-$r --target ubpf -j $(nproc) > /dev/null
+          done
+          for v in main whole changed; do export P4C_${v^^}="bash $PWD/ubpf-bench/gen/copy.sh $v"; done
+          export P4INCLUDE= RUNTIME=$PWD/backends/ubpf/runtime
+          lscpu | grep 'Model name'; clang --version | head -1
+          for r in OFF ON OFF ON; do
+            echo "=== UBPF_DISABLE_RETPOLINES=$r"
+            UBPF_INCLUDE="-I $HOME/ubpf/vm/inc -I $HOME/ubpf/build-$r/vm" UBPF_LIB=$HOME/ubpf/build-$r/lib/libubpf.a OUT=build-$r bash ubpf-bench/run.sh
+          done
