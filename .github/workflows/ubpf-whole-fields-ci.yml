@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "ubpf-whole-fields-ci"
+
+on:
+  push:
+    branches: [ubpf-whole-fields-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Build
+        run: tools/ci-build.sh
+      - name: Build both compilers
+        run: |
+          mkdir -p $HOME/cc
+          cp build/backends/ubpf/p4c-ubpf $HOME/cc/whole
+          git checkout -q 01eb23a2f1d1bca2c4501b90507a98002be7c1b4 -- backends/ubpf/ubpfDeparser.cpp backends/ubpf/target.cpp
+          uv run cmake --build build --target p4c-ubpf -- -j $(nproc) > /tmp/build.log 2>&1 || { tail -30 /tmp/build.log; exit 1; }
+          cp build/backends/ubpf/p4c-ubpf $HOME/cc/main
+          git checkout -q HEAD -- backends/ubpf
+          uv run cmake --build build --target p4c-ubpf -- -j $(nproc) > /tmp/build.log 2>&1 || { tail -30 /tmp/build.log; exit 1; }
+          cmp $HOME/cc/whole $HOME/cc/main && exit 1 || true
+      - name: uBPF and eBPF tests
+        run: |
+          uv run ctest --test-dir build -N -R 'ubpf|ebpf' | tail -1
+          sudo -E env PATH="$PATH" uv run ctest --test-dir build -j $(nproc) -R 'ubpf|ebpf' --output-on-failure > /tmp/ctest.log 2>&1 || r=$?
+          grep -E 'emit-twice|tests passed|Failed' /tmp/ctest.log
+          [ "${r:-0}" = 0 ] || { tail -150 /tmp/ctest.log; exit 1; }
+      - name: The new test must fail with the compiler from main
+        run: |
+          cp $HOME/cc/main build/backends/ubpf/p4c-ubpf
+          if sudo -E env PATH="$PATH" uv run ctest --test-dir build -R '^ubpf/.*emit-twice' --output-on-failure > /tmp/t.log 2>&1; then echo "PASSED WITH MAIN"; cat /tmp/t.log; exit 1; fi
+          grep -E 'differ|Failed|tests passed' /tmp/t.log
+          cp $HOME/cc/whole build/backends/ubpf/p4c-ubpf
+      - name: Benchmark
+        if: "!cancelled()"
+        run: |
+          git clone -q https://github.com/iovisor/ubpf.git $HOME/ubpf
+          git -C $HOME/ubpf checkout -q 26ef162fc415c5d6a495290894ba29d436f7715a
+          cmake -S $HOME/ubpf -B $HOME/ubpf/build -DCMAKE_BUILD_TYPE=Release -DUBPF_SKIP_EXTERNAL=ON -DUBPF_ENABLE_TESTS=OFF > /dev/null
+          cmake --build $HOME/ubpf/build --target ubpf -j $(nproc) > /dev/null
+          sudo apt-get install -y -q clang > /dev/null
+          export P4C_MAIN=$HOME/cc/main P4C_WHOLE=$HOME/cc/whole RUNTIME=$PWD/backends/ubpf/runtime
+          export P4INCLUDE="-I $PWD/p4include -I $PWD/backends/ubpf/p4include -I .."
+          export UBPF_INCLUDE="-I $HOME/ubpf/vm/inc -I $HOME/ubpf/build/vm" UBPF_LIB=$HOME/ubpf/build/lib/libubpf.a
+          lscpu | grep 'Model name'; clang --version | head -1; gcc --version | head -1
+          for cc in clang gcc; do echo "=== native code by $cc"; CC=$cc OUT=build-$cc bash ubpf-bench/run.sh; done
