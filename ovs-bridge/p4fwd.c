@@ -21,6 +21,7 @@ static void init_port(uint16_t port, struct rte_mempool *pool) {
 }
 
 static uint64_t bad;
+static uint16_t source, sink;
 
 // Returns millions of packets per second.
 static __rte_noinline double forward(program_fn volatile fn, double seconds) {
@@ -29,7 +30,7 @@ static __rte_noinline double forward(program_fn volatile fn, double seconds) {
     do {
         for (int round = 0; round < 256; round++) {
             struct rte_mbuf *in[BURST], *out[BURST];
-            uint16_t n = rte_eth_rx_burst(0, 0, in, BURST), count = 0;
+            uint16_t n = rte_eth_rx_burst(source, 0, in, BURST), count = 0;
             for (uint16_t i = 0; i < n; i++) rte_prefetch0(rte_pktmbuf_mtod(in[i], void *));
             for (uint16_t i = 0; i < n; i++) {
                 if (fn) {
@@ -47,8 +48,10 @@ static __rte_noinline double forward(program_fn volatile fn, double seconds) {
                 out[count++] = in[i];
             }
             // The other port has nothing to receive, but a switch has to ask.
-            if (rte_eth_rx_burst(1, 0, &in[0], 1)) rte_exit(1, "packets from port 1\n");
-            uint16_t sent = rte_eth_tx_burst(1, 0, out, count);
+            struct rte_mbuf *unexpected[1];
+            if (rte_eth_rx_burst(sink, 0, unexpected, 1))
+                rte_exit(1, "a packet from the sink, port %u (source: port %u)\n", sink, source);
+            uint16_t sent = rte_eth_tx_burst(sink, 0, out, count);
             while (sent < count) rte_pktmbuf_free(out[sent++]);
             packets += n;
         }
@@ -63,8 +66,11 @@ int main(int argc, char **argv) {
     uint32_t entries = atoi(argv[used + 1]);
     struct rte_mempool *pool = rte_pktmbuf_pool_create("pool", 262143, 256, 0, RTE_MBUF_DEFAULT_BUF_SIZE, SOCKET_ID_ANY);
     if (!pool) rte_exit(1, "mempool\n");
-    init_port(0, pool);
-    init_port(1, pool);
+    if (rte_eth_dev_get_port_by_name("net_pcap0", &source) || rte_eth_dev_get_port_by_name("net_null0", &sink))
+        rte_exit(1, "the ports are missing\n");
+    printf("source: port %u, sink: port %u\n", source, sink);
+    init_port(source, pool);
+    init_port(sink, pool);
     fill_table(entries, false);
     for (uint32_t i = 0; i < entries; i++) map_Pipe_fwd.elems[i].value.u.Pipe_forward.port = 2;
 

@@ -112,7 +112,7 @@ def measure_ovs(directory, pcap, rules):
         for name in rules:
             bridge.install(f"{directory}/speed-{name}.flows")
             # Otherwise OVS keeps the cached flows of the rules before, with new actions.
-            bridge.run("ovs-appctl", "dpctl/del-flows")
+            bridge.run("ovs-appctl", "revalidator/purge")
             steady()
             bridge.run("ovs-appctl", "dpif-netdev/pmd-stats-clear")
             start = counters()
@@ -146,6 +146,8 @@ def main():
         if output.returncode:
             sys.exit(f"p4fwd: {output.stdout}{output.stderr}")
         for line in output.stdout.splitlines():
+            if line.startswith("source:"):
+                print("  p4fwd: " + line)
             if line.startswith("RESULT"):
                 _, name, *values = line.split("|")
                 rows.append((name, *map(float, values)))
