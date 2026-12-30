@@ -7,7 +7,7 @@
 #   BPF_CC="clang -target bpf" ./run.sh
 set -euo pipefail
 cd "$(dirname "$0")"
-: "${CC:=clang}" "${BPF_CC:=clang -target bpf}" "${CFLAGS:=-O2}"
+: "${CC:=clang}" "${BPF_CC:=clang -target bpf -ffreestanding}" "${CFLAGS:=-O2}"
 out=${OUT:-build}
 mkdir -p "$out"
 
