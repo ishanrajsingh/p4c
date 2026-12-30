@@ -129,10 +129,13 @@ void UBPFDeparserTranslationVisitor::compileEmitField(const IR::Expression *expr
     unsigned shift =
         widthToEmit < 8 ? (loadSize - alignment - widthToEmit) : (loadSize - widthToEmit);
 
+    // Convert a copy of the field to network byte order: the deparser can emit the header again.
+    cstring value = EBPF::EBPFModel::reserved("value"_cs);
     if (!swap.isNullOrEmpty()) {
         builder->emitIndent();
-        visit(expr);
-        builder->appendFormat(".%v = %v(", field, swap);
+        builder->blockStart();
+        builder->emitIndent();
+        builder->appendFormat("uint%u_t %v = %v(", loadSize, value, swap);
         visit(expr);
         builder->appendFormat(".%v", field);
         if (shift != 0) builder->appendFormat(" << %d", shift);
@@ -149,8 +152,13 @@ void UBPFDeparserTranslationVisitor::compileEmitField(const IR::Expression *expr
     for (unsigned i = 0; i < (widthToEmit + 7) / 8; i++) {
         builder->emitIndent();
         builder->appendFormat("%s = ((char*)(&", program->byteVar.c_str());
-        visit(expr);
-        builder->appendFormat(".%s))[%d]", field.c_str(), i);
+        if (swap.isNullOrEmpty()) {
+            visit(expr);
+            builder->appendFormat(".%v", field);
+        } else {
+            builder->append(value);
+        }
+        builder->appendFormat("))[%d]", i);
         builder->endOfStatement(true);
 
         unsigned freeBits = alignment != 0 ? (8 - alignment) : 8;
@@ -199,6 +207,7 @@ void UBPFDeparserTranslationVisitor::compileEmitField(const IR::Expression *expr
         }
         alignment = (alignment + bitsToWrite) % 8;
     }
+    if (!swap.isNullOrEmpty()) builder->blockEnd(true);
 
     builder->emitIndent();
     builder->appendFormat("%s += %d", program->offsetVar.c_str(), widthToEmit);
