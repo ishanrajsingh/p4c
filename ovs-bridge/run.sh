@@ -15,6 +15,8 @@ for entries in mac mac-updated; do
 done
 cp ./*-handwritten.flows build/
 
+python3 -m unittest test_p4of 2>&1 | grep -E "^(Ran|OK|FAILED|ERROR|FAIL)"
+
 for datapath in ${DATAPATHS:-netdev system}; do
     echo "=== $datapath datapath"
     ./bridge.sh "$datapath"

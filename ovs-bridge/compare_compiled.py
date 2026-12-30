@@ -67,6 +67,14 @@ def random_packet(rng, number):
     return packet
 
 
+def clear_dei(packet):
+    """OVS does this if it receives the VLAN tag separately from the packet
+    (eth_push_vlan), whatever the rules are."""
+    if packet[12:14] != b"\x81\x00":
+        return packet
+    return packet[:14] + bytes([packet[14] & 0xEF]) + packet[15:]
+
+
 class Host:
     def __init__(self, name):
         self.socket = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
@@ -113,12 +121,20 @@ def main():
             collect(hosts, got, 0.002)
         time.sleep(0.2)
         collect(hosts, got, 0.2)
-        wrong = [n for n in expected if got.pop(n, []) != expected[n]]
+        wrong, dei = [], 0
+        for number, want in expected.items():
+            packets = got.pop(number, [])
+            if packets != want:
+                if [(port, clear_dei(data)) for port, data in want] == packets:
+                    dei += 1
+                else:
+                    wrong.append((number, packets, want))
         forwarded = sum(map(bool, expected.values()))
         print(f"{name}: {count} packets, {forwarded} forwarded, {len(wrong)} different, "
-              f"{len(got)} unknown, {time.time() - start:.1f} s")
-        for number in wrong[:3]:
-            print(f"  packet {number}: compiled {expected[number]}")
+              f"{len(got)} unknown, {dei} without the DEI bit of their VLAN tag, {time.time() - start:.1f} s")
+        for number, packets, want in wrong[:3]:
+            for kind, result in (("OVS", packets), ("compiled", want)):
+                print(f"  packet {number}, {kind}: {[(port, data[:40].hex()) for port, data in result]}")
         failed += len(wrong) + len(got)
     sys.exit(failed != 0)
 

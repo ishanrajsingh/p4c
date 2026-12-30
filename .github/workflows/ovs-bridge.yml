@@ -24,9 +24,51 @@ jobs:
             printf '#!/bin/sh\nexec docker run --rm -v %s:%s -w "$PWD" p4lang/p4c:latest %s "$@"\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" $t | sudo tee /usr/local/bin/$t >/dev/null
             sudo chmod +x /usr/local/bin/$t
           done
-          sudo env P4TEST=p4test P4C_UBPF=p4c-ubpf RUNTIME=$GITHUB_WORKSPACE/backends/ubpf/runtime \
+          mkdir -p ovs-bridge/build
+          sudo env TMPDIR=$PWD/ovs-bridge/build P4TEST=p4test P4C_UBPF=p4c-ubpf RUNTIME=$GITHUB_WORKSPACE/backends/ubpf/runtime \
             P4INCLUDE="-I $GITHUB_WORKSPACE/p4include -I $GITHUB_WORKSPACE/backends/ubpf/p4include" ovs-bridge/run.sh
       - name: Logs
         if: failure()
         run: |
           sudo tail -50 /var/log/openvswitch/ovs-vswitchd.log; cat ovs-bridge/ptf.log | tail -50; sudo ovs-ofctl -O OpenFlow14 dump-flows br0
+
+  speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install
+        run: |
+          sudo sysctl -qw vm.nr_hugepages=2048
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openvswitch-switch-dpdk libdpdk-dev librte-net-pcap24 librte-net-null24 >/dev/null
+          sudo update-alternatives --set ovs-vswitchd /usr/lib/openvswitch-switch-dpdk/ovs-vswitchd-dpdk
+          sudo ovs-vsctl --no-wait set open_vswitch . other_config:dpdk-init=true other_config:dpdk-socket-mem=2048 \
+            other_config:dpdk-lcore-mask=0x1 other_config:pmd-cpu-mask=0x4
+          sudo systemctl restart openvswitch-switch
+          sudo ovs-vsctl get open_vswitch . dpdk_initialized dpdk_version ovs_version
+          docker pull -q p4lang/p4c:latest
+          grep Huge /proc/meminfo; lscpu | grep -E "Model name|Thread"
+      - name: Compiled program
+        run: |
+          git fetch -q --depth 1 origin ubpf-changed-fields-ci
+          git checkout -q FETCH_HEAD -- ubpf-bench
+          git clone -q https://github.com/iovisor/ubpf.git $HOME/ubpf
+          git -C $HOME/ubpf checkout -q 26ef162fc415c5d6a495290894ba29d436f7715a
+          cmake -S $HOME/ubpf -B $HOME/ubpf/build -DCMAKE_BUILD_TYPE=Release -DUBPF_SKIP_EXTERNAL=ON -DUBPF_ENABLE_TESTS=OFF > /dev/null
+          cmake --build $HOME/ubpf/build --target ubpf -j $(nproc) > /dev/null
+          cd ubpf-bench
+          for v in main whole changed; do export P4C_${v^^}="bash $PWD/gen/copy.sh $v"; done
+          sed -i '/^build l3/,$d' run.sh
+          export UBPF_INCLUDE="-I $HOME/ubpf/vm/inc -I $HOME/ubpf/build/vm" UBPF_LIB=$HOME/ubpf/build/lib/libubpf.a
+          P4INCLUDE= RUNTIME=$GITHUB_WORKSPACE/backends/ubpf/runtime bash run.sh
+          clang -O2 -w -DPROGRAM='"mac"' -DPROGRAM_H='"build/mac.h"' -I . -I $GITHUB_WORKSPACE/backends/ubpf/runtime $UBPF_INCLUDE \
+            $(pkg-config --cflags libdpdk) ../ovs-bridge/p4fwd.c build/mac_*_native.o $UBPF_LIB $(pkg-config --libs libdpdk) -lm -o build/p4fwd
+      - name: Speed
+        run: |
+          mkdir -p ovs-bridge/build && cd ovs-bridge
+          docker run --rm -v $GITHUB_WORKSPACE:/w -w /w/ovs-bridge p4lang/p4c:latest p4test -I /w/p4include -I /w/backends/ubpf/p4include --toJSON build/mac.json mac.p4
+          sudo env P4FWD=$GITHUB_WORKSPACE/ubpf-bench/build/p4fwd python3 speed.py build
+      - name: Logs
+        if: failure()
+        run: sudo tail -40 /var/log/openvswitch/ovs-vswitchd.log
