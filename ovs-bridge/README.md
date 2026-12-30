@@ -34,6 +34,18 @@ Millions of packets per second, median of 3 (OVS) or 5 (compiled) rounds on an A
 | Compiled, uBPF JIT, `p4c-ubpf` today | 15.4 | 16.0 | 16.1 | 12.2 |
 | Compiled, uBPF JIT, only changed fields written | 18.6 | 19.1 | 19.2 | 15.9 |
 
-For comparison, OVS-DPDK forwards 31 million packets per second with a single rule that only selects a port, and `p4fwd.c` 100 million without a program.
+The same on an Intel Xeon 6975P-C:
+
+| Table entries | 16 | 4096 | 4096 | 65535 |
+| --- | --- | --- | --- | --- |
+| Original destinations | 1 | 1 | 16 | 1 |
+| OVS-DPDK, handwritten rules | 14.2 | 7.9 | 3.9 | 5.1 |
+| OVS-DPDK, translated rules | 14.2 | 7.7 | 3.7 | 5.0 |
+| Compiled, native, `p4c-ubpf` today | 22.0 | 21.2 | 21.6 | 12.9 |
+| Compiled, native, only changed fields written | 26.4 | 25.7 | 25.8 | 16.9 |
+| Compiled, uBPF JIT, `p4c-ubpf` today | 12.0 | 11.4 | 11.5 | 6.9 |
+| Compiled, uBPF JIT, only changed fields written | 14.1 | 13.3 | 13.4 | 7.5 |
+
+For comparison, on the AMD CPU OVS-DPDK forwards 31 million packets per second with a single rule that only selects a port, and `p4fwd.c` 100 million without a program.
 
 A rule that rewrites the destination address also makes OVS match on the original one, so it caches a flow for every pair of source and destination. This is why the number of original destinations matters for OVS, and not for the compiled program.
