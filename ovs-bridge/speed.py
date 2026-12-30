@@ -41,8 +41,10 @@ def write_packets(path, entries, destinations):
     with open(path, "wb") as file:
         file.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for number, i in enumerate(numbers):
+            # The IP address depends on the entry as well. OVS finds its exact match
+            # cache entries with a hash of the addresses and ports.
             destination = 0x02CC00000000 + rng.randrange(destinations)
-            ip = struct.pack("!BBHHHBBHII", 0x45, 0, 46, 0, 0, 64, 17, 0, 0x0A000001, 0x0A000002)
+            ip = struct.pack("!BBHHHBBHII", 0x45, 0, 46, 0, 0, 64, 17, 0, 0x0A000000 + i, 0x0B000001)
             frame = destination.to_bytes(6, "big") + source(i).to_bytes(6, "big") + b"\x08\x00" + ip
             frame += struct.pack("!HHHH", 1, 2, 26, 0) + bytes(18)  # 60 bytes, and 4 for the CRC
             file.write(struct.pack("<IIII", 0, number, len(frame), len(frame)) + frame)
@@ -69,6 +71,31 @@ def counters():
     return time.monotonic(), received, int(text.split("tx pkts=")[1].split(",")[0])
 
 
+def pmd_stats():
+    text = bridge.run("ovs-appctl", "dpif-netdev/pmd-stats-show")
+    stats = {}
+    for line in text[text.index("pmd thread"):].split("main thread")[0].splitlines()[1:]:
+        name, value = line.split(":", 1)
+        stats[name.strip()] = float(value.split()[0].rstrip("%"))
+    return stats
+
+
+def misses(stats):
+    return stats["miss with success upcall"] + stats["miss with failed upcall"]
+
+
+def steady():
+    """Waits until all packets match a cached flow."""
+    for second in range(60):
+        bridge.run("ovs-appctl", "dpif-netdev/pmd-stats-clear")
+        time.sleep(1)
+        stats = pmd_stats()
+        if stats["packets received"] > 0 and misses(stats) == 0:
+            time.sleep(1)
+            return
+    print("  there are still packets without a cached flow after 60 s")
+
+
 def measure_ovs(directory, pcap, rules):
     """Millions of packets per second for each set of rules, in turns."""
     bridge.run("ovs-vsctl", "--if-exists", "del-br", "br0")
@@ -84,22 +111,20 @@ def measure_ovs(directory, pcap, rules):
     for repeat in range(3):
         for name in rules:
             bridge.install(f"{directory}/speed-{name}.flows")
-            time.sleep(4)  # until all flows are cached
+            # Otherwise OVS keeps the cached flows of the rules before, with new actions.
+            bridge.run("ovs-appctl", "dpctl/del-flows")
+            steady()
             bridge.run("ovs-appctl", "dpif-netdev/pmd-stats-clear")
             start = counters()
             time.sleep(3)
             end = counters()
-            seconds = end[0] - start[0]
-            results[name].append((end[2] - start[2]) / seconds / 1e6)
+            stats = pmd_stats()
+            results[name].append((end[2] - start[2]) / (end[0] - start[0]) / 1e6)
             lost = (end[1] - start[1]) - (end[2] - start[2])
-            if lost > (end[1] - start[1]) * 0.001:
-                print(f"  {name}: {lost} of {end[1] - start[1]} packets were not sent")
-            if repeat == 0:
-                stats = bridge.run("ovs-appctl", "dpif-netdev/pmd-stats-show")
-                wanted = ("emc hits", "smc hits", "megaflow hits", "miss with", "avg processing cycles")
-                print(f"  {name}: " + ", ".join(line.strip() for line in stats[stats.index("pmd thread"):].split("main thread")[0].splitlines()
-                                                 if any(w in line for w in wanted)))
-                print("    " + str(len(bridge.cached_flows().splitlines())) + " cached flows")
+            total = stats["emc hits"] + stats["smc hits"] + stats["megaflow hits"] + misses(stats)
+            print(f"  {name}: {results[name][-1]:.2f} Mpps, {stats['avg processing cycles per packet']:.0f} cycles, "
+                  f"{100 * stats['emc hits'] / max(total, 1):.0f}% exact match cache, {misses(stats):.0f} misses, "
+                  f"{len(bridge.cached_flows().splitlines())} cached flows, {max(lost, 0) / (end[1] - start[1]):.2%} not sent", flush=True)
     bridge.run("ovs-vsctl", "del-br", "br0")
     return results
 
