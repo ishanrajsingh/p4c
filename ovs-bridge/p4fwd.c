@@ -1,13 +1,14 @@
 // Runs the compiled programs on packets from one DPDK port, and sends them to
 // another one. This is the least that a switch has to do around the program: it
 // has no statistics, no ports besides these two, and the table does not change.
-#define main bench_main
-#include "bench.c"
-#undef main
 #include <rte_eal.h>
 #include <rte_ethdev.h>
 #include <rte_mbuf.h>
 #include <rte_prefetch.h>
+// Last, because the generated code redefines htons() and others as macros.
+#define main bench_main
+#include "bench.c"
+#undef main
 
 #define BURST 32
 
