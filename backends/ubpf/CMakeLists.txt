@@ -19,6 +19,7 @@ set(P4C_UBPF_SOURCES
         ubpfTable.cpp
         ubpfRegister.cpp
         ubpfModel.cpp
+        ubpfUnchangedFields.cpp
         target.cpp
         midend.cpp
         ../../backends/ebpf/ebpfProgram.cpp
@@ -43,6 +44,7 @@ set(P4C_UBPF_HEADERS
         ubpfControl.h
         ubpfRegister.h
         ubpfModel.h
+        ubpfUnchangedFields.h
         target.h
         midend.h
         ubpfBackend.h)

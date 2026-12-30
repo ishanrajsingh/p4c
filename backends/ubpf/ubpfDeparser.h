@@ -12,6 +12,7 @@
 #include "ir/ir.h"
 #include "ubpfHelpers.h"
 #include "ubpfProgram.h"
+#include "ubpfUnchangedFields.h"
 
 namespace P4::UBPF {
 
@@ -61,6 +62,7 @@ class UBPFDeparser : public EBPF::EBPFObject {
     const IR::Parameter *parserHeaders;
 
     UBPFDeparserTranslationVisitor *codeGen;
+    const UnchangedFields *unchangedFields = nullptr;
 
     UBPFDeparser(const UBPFProgram *program, const IR::ControlBlock *block,
                  const IR::Parameter *parserHeaders)

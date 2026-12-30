@@ -6,6 +6,8 @@
 #include "ubpfDeparser.h"
 
 #include "frontends/p4/methodInstance.h"
+#include "ubpfControl.h"
+#include "ubpfParser.h"
 #include "ubpfType.h"
 
 namespace P4::UBPF {
@@ -281,6 +283,32 @@ void UBPFDeparserTranslationVisitor::compileEmit(const IR::Vector<IR::Argument> 
     builder->emitIndent();
     builder->newline();
 
+    // Skip the fields that the packet already contains. Fields that share a byte belong together:
+    // skip either all of them or none.
+    std::set<const IR::StructField *> toSkip;
+    std::vector<const IR::StructField *> sharingBytes;
+    bool unchanged = true;
+    unsigned endOfField = 0;
+    for (auto f : ht->fields) {
+        sharingBytes.push_back(f);
+        unchanged = unchanged && deparser->unchangedFields->isUnchanged(expr, f->name);
+        endOfField += typeMap->widthBits(f->type, f, false);
+        if (endOfField % 8 != 0) continue;
+        if (unchanged) toSkip.insert(sharingBytes.begin(), sharingBytes.end());
+        sharingBytes.clear();
+        unchanged = true;
+    }
+
+    unsigned skippedBits = 0;
+    auto advance = [&]() {
+        if (skippedBits == 0) return;
+        builder->emitIndent();
+        builder->appendFormat("%s += %d", program->offsetVar.c_str(), skippedBits);
+        builder->endOfStatement(true);
+        builder->newline();
+        skippedBits = 0;
+    };
+
     unsigned alignment = 0;
     for (auto f : ht->fields) {
         auto ftype = typeMap->getType(f);
@@ -291,10 +319,16 @@ void UBPFDeparserTranslationVisitor::compileEmit(const IR::Vector<IR::Argument> 
                         "Only headers with fixed widths supported %1%", f);
             return;
         }
-        compileEmitField(expr, f->name, alignment, etype);
+        if (toSkip.count(f) != 0) {
+            skippedBits += et->widthInBits();
+        } else {
+            advance();
+            compileEmitField(expr, f->name, alignment, etype);
+        }
         alignment += et->widthInBits();
         alignment %= 8;
     }
+    advance();
 
     builder->blockEnd(true);
 }
@@ -333,6 +367,10 @@ bool UBPFDeparser::build() {
 
     codeGen = new UBPFDeparserTranslationVisitor(this);
     codeGen->substitute(headers, parserHeaders);
+
+    unchangedFields = new UnchangedFields(
+        program->refMap, program->typeMap, program->parser->parserBlock->container,
+        program->control->controlBlock->container, controlBlock->container);
 
     return ::P4::errorCount() == 0;
 }
