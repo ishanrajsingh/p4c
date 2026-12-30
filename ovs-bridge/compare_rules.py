@@ -6,13 +6,13 @@ match of the cached flow, and the datapath actions.
 """
 import sys
 
-import ovs
+import bridge
 
 NAMES = ("wire", "mac", "mac-updated")
 
 
 def trace(in_port, src, dst):
-    text = ovs.run("ovs-appctl", "ofproto/trace", "br0",
+    text = bridge.run("ovs-appctl", "ofproto/trace", "br0",
                    f"in_port={in_port},dl_src={src},dl_dst={dst},ip,nw_src=10.0.0.1,nw_dst=10.0.0.2")
     lines = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
     return lines["Megaflow"], lines["Datapath actions"]
@@ -23,7 +23,7 @@ def main():
     for name in NAMES:
         results = {}
         for rules in ("translated", "handwritten"):
-            ovs.install(f"{sys.argv[1]}/{name}-{rules}.flows")
+            bridge.install(f"{sys.argv[1]}/{name}-{rules}.flows")
             results[rules] = {(port, host, dst): trace(port, f"02:00:00:00:00:{host:02x}", dst)
                               for port in (1, 2, 3) for host in range(1, 8)
                               for dst in ("02:cc:00:00:00:01", "02:aa:00:00:00:01")}

@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-import ovs
+import bridge
 import p4of
 
 PROGRAMS = (("wire", "wire", "wire.entries"), ("mac", "mac", "mac.entries"),
@@ -93,7 +93,7 @@ def main():
     failed = 0
     for name, p4, entries_file in PROGRAMS:
         library = compile_program(directory, name, p4, entries_file)
-        ovs.install(f"{directory}/{name}-translated.flows")
+        bridge.install(f"{directory}/{name}-translated.flows")
         rng = random.Random(seed)
         got, expected = {}, {}
         start = time.time()

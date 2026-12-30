@@ -21,7 +21,7 @@ for datapath in ${DATAPATHS:-netdev system}; do
     for rules in translated handwritten; do
         echo "--- PTF, $rules rules"
         ptf --test-dir . --interface 1@h1 --interface 2@h2 --interface 3@h3 \
-            --test-params "rules='$rules';dir='build'" 2>&1 | grep -E "\.\.\. |^Ran|^OK|^FAILED|Error|error"
+            --test-params "rules='$rules';dir='build'" 2>&1 | grep -vE "^(\*\*\*|$|Using packet)"
     done
     echo "--- Datapath actions of both"
     python3 compare_rules.py build

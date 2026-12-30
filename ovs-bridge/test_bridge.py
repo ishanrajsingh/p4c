@@ -10,7 +10,7 @@ from ptf import testutils
 from ptf.base_tests import BaseTest
 from scapy.all import ARP, IP, IPv6, TCP, UDP, Dot1Q, Ether, Raw
 
-import ovs
+import bridge
 
 PORTS = (1, 2, 3)
 
@@ -36,7 +36,7 @@ class BridgeTest(BaseTest):
 
     def install(self, name):
         params = testutils.test_params_get()
-        ovs.install(os.path.join(params["dir"], f"{name}-{params['rules']}.flows"))
+        bridge.install(os.path.join(params["dir"], f"{name}-{params['rules']}.flows"))
 
     def check(self, in_port, source, expected, dst="02:cc:00:00:00:01", repeat=2):
         """Sends packets, and expects them on a port with a new destination, or
