@@ -20,18 +20,6 @@ typedef uint64_t (*packet_filter)(void *dp, struct standard_metadata *std_meta);
 
 void *run_and_record_output(packet_filter entry, const char *pcap_base, pcap_list_t *pkt_list, int debug);
 
-static void inline init_ubpf_table_test(char *name, unsigned int key_size, unsigned int value_size) {
-    struct bpf_table tbl = {
-        .name = name,
-        .type = 0,
-        .key_size = key_size,
-        .value_size = value_size,
-        .bpf_map = NULL
-    };
-    registry_add(&tbl);
-}
-
-
 #define ubpf_printf(fmt, args) \
     ubpf_printf_test(fmt, args)
 #define ubpf_packet_data(ctx) \
@@ -45,7 +33,18 @@ static void inline init_ubpf_table_test(char *name, unsigned int key_size, unsig
 #define ubpf_map_update(table, key, value) \
     registry_update_table(#table, key, value, 0)
 
-#define INIT_UBPF_TABLE(name, key_size, value_size) init_ubpf_table_test("&"name, key_size, value_size)
+/* The registry keeps a pointer to the table */
+#define INIT_UBPF_TABLE(table_name, table_key_size, table_value_size) \
+    do { \
+        static struct bpf_table tbl = { \
+            .name = "&"table_name, \
+            .type = 0, \
+            .key_size = table_key_size, \
+            .value_size = table_value_size, \
+            .bpf_map = NULL \
+        }; \
+        registry_add(&tbl); \
+    } while (0)
 
 #define RUN(entry, pcap_base, num_pcaps, input_list, debug) \
     run_and_record_output(entry, pcap_base, input_list, debug)

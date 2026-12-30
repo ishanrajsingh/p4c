@@ -17,23 +17,26 @@ pcap_list_t *feed_packets(packet_filter ebpf_filter, pcap_list_t *pkt_list, int 
     for (uint32_t i = 0; i < list_len; i++) {
         /* Parse each packet in the list and check the result */
         struct dp_packet dp;
+        /* This must match standard_metadata in ubpf_model.p4 */
         struct std_meta {
             uint32_t input_port;
             uint32_t packet_length;
             uint32_t output_action;
             uint32_t output_port;
+            uint8_t clone;
+            uint32_t clone_port;
         };
-        struct std_meta md;
+        struct std_meta md = {0};
         pcap_pkt *input_pkt = get_packet(pkt_list, i);
         dp.data = (void *) input_pkt->data;
         dp.size_ = input_pkt->pcap_hdr.len;
 
         md.input_port = input_pkt->ifindex;
         md.packet_length = dp.size_;
-        md.output_port = 0;
 
         int result = ebpf_filter(&dp, (struct standard_metadata *) &md);
-        /* Updating input_pkt's length */
+        /* The program can move the data and change the length */
+        input_pkt->data = (char *) dp.data;
         input_pkt->pcap_hdr.len = dp.size_;
         input_pkt->pcap_hdr.caplen = dp.size_;
         if (result != 0) {

@@ -41,12 +41,12 @@ static inline void *ubpf_adjust_head_test(void *ctx, int offset) {
         return dp->data;
     } else if (offset > 0) {
         dp->data = realloc(dp->data, dp->size_ + offset);
-        memcpy((char *) dp->data + offset, dp->data, dp->size_);
+        memmove((char *) dp->data + offset, dp->data, dp->size_);
         dp->size_ += offset;
         return dp->data;
     } else {
         int ofs = abs(offset);
-        memcpy(dp->data, (char *) dp->data + ofs, dp->size_ - ofs);
+        memmove(dp->data, (char *) dp->data + ofs, dp->size_ - ofs);
         dp->data = realloc(dp->data, dp->size_ - ofs);
         dp->size_ -= ofs;
         return dp->data;
@@ -64,8 +64,8 @@ static inline uint32_t ubpf_truncate_packet_test(void *ctx, int maxlen)
     if (maxlen >= dp->size_) {
         cutlen = 0;
     } else {
+        /* The program keeps using its pointer to the data, so do not move it */
         cutlen = dp->size_ - maxlen;
-        dp->data = realloc(dp->data, maxlen);
         dp->size_ = maxlen;
     }
 

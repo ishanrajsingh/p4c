@@ -221,15 +221,23 @@ pcap_pkt *copy_pkt(pcap_pkt *src_pkt) {
 }
 
 /* Rank packets based on the timestamp of the pcap header */
-static int compare_pkt_time(const void *s1, const void *s2) {
-  pcap_pkt *p1 = *(pcap_pkt **)s1;
-  pcap_pkt *p2 = *(pcap_pkt **)s2;
-  return p1->pcap_hdr.ts.tv_usec - p2->pcap_hdr.ts.tv_usec;
+static int is_earlier(const pcap_pkt *p1, const pcap_pkt *p2) {
+    const struct timeval *t1 = &p1->pcap_hdr.ts, *t2 = &p2->pcap_hdr.ts;
+    if (t1->tv_sec != t2->tv_sec)
+        return t1->tv_sec < t2->tv_sec;
+    return t1->tv_usec < t2->tv_usec;
 }
 
 void sort_pcap_list(pcap_list_t *pkt_list) {
-    /* Sort the master list and return the meta information*/
-    qsort(pkt_list->pkts, pkt_list->len, sizeof(pcap_pkt *), compare_pkt_time);
+    /* Packets can have the same time and must stay in order then, which qsort does not ensure.
+     * The list is mostly sorted already, so use an insertion sort. */
+    for (uint32_t i = 1; i < pkt_list->len; i++) {
+        pcap_pkt *pkt = pkt_list->pkts[i];
+        uint32_t j = i;
+        for (; j > 0 && is_earlier(pkt, pkt_list->pkts[j - 1]); j--)
+            pkt_list->pkts[j] = pkt_list->pkts[j - 1];
+        pkt_list->pkts[j] = pkt;
+    }
 }
 
 char *generate_pcap_name(const char *pcap_base, int index, const char *suffix) {
