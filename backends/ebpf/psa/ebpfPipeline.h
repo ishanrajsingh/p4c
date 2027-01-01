@@ -202,6 +202,8 @@ class TCIngressPipeline : public EBPFIngressPipeline {
  protected:
     /// Clears the global metadata of a packet that this pipeline has not marked yet.
     void emitResetUnmarkedGlobalMetadata(CodeBuilder *builder);
+    /// Saves the destination MAC address, so that the Traffic Manager can detect a change of it.
+    void emitSaveDstMac(CodeBuilder *builder);
 
  private:
     void emitTCWorkaroundUsingMeta(CodeBuilder *builder);
@@ -237,6 +239,9 @@ class XDPIngressPipeline : public EBPFIngressPipeline {
     void emitGlobalMetadataInitializer(CodeBuilder *builder) override;
     void emitTrafficManager(CodeBuilder *builder) override;
 
+ private:
+    void emitSendToKernel(CodeBuilder *builder);
+
     DECLARE_TYPEINFO(XDPIngressPipeline, EBPFIngressPipeline);
 };
 
@@ -271,6 +276,7 @@ class TCTrafficManagerForXDP : public TCIngressPipeline {
     void emit(CodeBuilder *builder) override;
 
  private:
+    void emitSendToKernel(CodeBuilder *builder);
     void emitReadXDP2TCMetadataFromHead(CodeBuilder *builder);
     void emitReadXDP2TCMetadataFromCPUMAP(CodeBuilder *builder);
 
