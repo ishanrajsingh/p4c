@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "kernel-align-ci"
+on:
+  push:
+    branches: [kernel-align-ci]
+permissions:
+  contents: read
+env:
+  IMAGE_TYPE: test
+  CMAKE_UNITY_BUILD: "ON"
+  INSTALL_PTF_EBPF_DEPENDENCIES: "ON"
+  BUILD_GENERATOR: Ninja
+  ENABLE_GTESTS: "OFF"
+  ENABLE_BMV2: "OFF"
+  ENABLE_UBPF: "OFF"
+  ENABLE_DPDK: "OFF"
+  ENABLE_P4TC: "OFF"
+  ENABLE_P4FMT: "OFF"
+  ENABLE_P4TEST: "OFF"
+  ENABLE_P4C_GRAPHS: "OFF"
+  ENABLE_TEST_TOOLS: "OFF"
+  ENABLE_TOFINO: "OFF"
+  MAIN: a29ac91c10981f5a938935c21de9517a4f0020ef
+  VOLD: fb53419a008b216335b8f42562bf873c007f7c9d
+  VR: 7344090950fca36e77b6bcba268d7537e78bbf9b
+  VA: 9595ff419cf94165f3d24674828276e3ad362bec
+  VB: 79e45486628274908418f6ac5a69bc4d5701b964
+jobs:
+  ptf:
+    name: ptf ${{ matrix.code }} ${{ matrix.opt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [metadata, redirect, both]
+        opt: [tc head, tc cpumap, tc meta, xdp head, xdp cpumap]
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - name: Check out the code
+        run: |
+          case ${{ matrix.code }} in metadata) r=b180c47ec0fcce29515711e9f65f632a205a9baf;; redirect) r=f49048d923e21289934e4d624cffc1b84289d4ae;; both) r=79e45486628274908418f6ac5a69bc4d5701b964;; esac
+          git checkout -q $r && git submodule update --init --recursive && git log --oneline -3
+      - name: Build
+        run: tools/ci-build.sh
+      - name: All eBPF packet tests
+        run: |
+          set -- ${{ matrix.opt }}
+          sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=$1 --xdp2tc=$2
+        working-directory: ./backends/ebpf/tests
+  gen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0, submodules: recursive}
+      - run: cp -r ci /tmp/ci
+      - name: Build
+        run: tools/ci-build.sh
+      - run: sudo apt-get install -qy clang-18 llvm-18 libbpf-dev libelf-dev libzstd-dev zlib1g-dev libc6-dev-i386
+      - run: /tmp/ci/gen.sh
+      - run: cp /tmp/ci/*.sh /tmp/out/
+      - uses: actions/upload-artifact@v4
+        with: {name: out, path: /tmp/out}
+  chk:
+    needs: gen
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: out, path: /tmp/out}
+      - run: bash /tmp/out/chk.sh
+  bench:
+    needs: gen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: out, path: /tmp/out}
+      - run: sudo bash /tmp/out/bench.sh
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - run: |
+          pip install -q clang-format==18.1.8
+          for r in b180c47ec0fcce29515711e9f65f632a205a9baf f49048d923e21289934e4d624cffc1b84289d4ae; do git checkout -q $r; clang-format --dry-run -Werror backends/ebpf/psa/ebpfPipeline.{cpp,h}; done
