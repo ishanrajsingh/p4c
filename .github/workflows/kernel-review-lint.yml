@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "kernel-review-lint"
+on:
+  push:
+    branches: [kernel-review-lint]
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - run: |
+          pip install -q clang-format==18.1.8 black==26.10.1 isort==5.13.2
+          for r in 3675db8367233ed5e12542be6b7fecf66eab11ef 20579fca7d619f5dbe392e426cd0d53d634d11b4; do
+            git checkout -q $r
+            clang-format --dry-run -Werror backends/ebpf/psa/ebpfPipeline.{cpp,h} backends/ebpf/psa/ebpfPsaDeparser.cpp backends/ebpf/psa/ebpfPsaGen.cpp
+            black --check backends/ebpf/tests/ptf/test.py; isort --check backends/ebpf/tests/ptf/test.py
+          done
+          echo LINT-OK
