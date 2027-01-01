@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "kernel-review-ci"
+on:
+  push:
+    branches: [kernel-review-ci]
+permissions:
+  contents: read
+jobs:
+  ptf:
+    name: ${{ matrix.code }} ${{ matrix.hook }} ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [metadata, redirect, both]
+        hook: [tc, xdp]
+        mode: [head, cpumap, meta]
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      INSTALL_PTF_EBPF_DEPENDENCIES: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_UBPF: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4TEST: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+      T: /tmp/ci/t.sh
+      B: /tmp/ci/build.sh
+      P: backends/ebpf/psa/ebpfPipeline.cpp
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check out the code
+        run: |
+          cp -r ci /tmp/ci
+          case ${{ matrix.code }} in metadata) r=497dab2ad111a1a6815390779db27908fdd57126;; redirect) r=20579fca7d619f5dbe392e426cd0d53d634d11b4;; both) r=a7d876f0c576f4d047d545e1fd7c2454941ee176;; esac
+          git checkout -q $r && git submodule update --init --recursive && git log --oneline -3
+      - name: Build
+        run: tools/ci-build.sh
+      - name: All eBPF packet tests
+        run: sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=${{ matrix.hook }} --xdp2tc=${{ matrix.mode }}
+        working-directory: ./backends/ebpf/tests
+      - name: 240-byte header in cpumap
+        if: matrix.code != 'redirect' && matrix.hook == 'xdp' && matrix.mode == 'cpumap'
+        run: |
+          cp /tmp/ci/zz-grow.p4 testdata/ebpf/psa/; cat /tmp/ci/grow.py >> backends/ebpf/tests/ptf/test.py
+          $T pass xdp cpumap test.GrowPSATest
+      - name: 240-byte header in cpumap must fail with the first version of the PR
+        if: matrix.code == 'metadata' && matrix.hook == 'xdp' && matrix.mode == 'cpumap'
+        run: |
+          git checkout -q 87aef9791a841b4f6e2f3406feac700d76f42579 -- backends/ebpf/psa && $B
+          $T fail xdp cpumap test.GrowPSATest
+      - name: PassToKernelStackTest must fail without the change and without each check
+        if: matrix.code == 'metadata' && matrix.hook == 'xdp' && matrix.mode == 'head'
+        run: |
+          cp $P /tmp/p.cpp
+          echo "== no EtherType check"; sed -i 's/pkt_ether_type == skb->protocol && skb->pkt_type == 0/skb->pkt_type == 0/' $P
+          if cmp -s $P /tmp/p.cpp; then exit 1; fi; $B; $T fail xdp head test.PassToKernelStackTest
+          cp /tmp/p.cpp $P
+          echo "== no packet type check"; sed -i 's/pkt_ether_type == skb->protocol && skb->pkt_type == 0/pkt_ether_type == skb->protocol/' $P
+          if cmp -s $P /tmp/p.cpp; then exit 1; fi; $B; $T fail xdp head test.PassToKernelStackTest
+          echo "== main"; git checkout -q 01eb23a2f1d1bca2c4501b90507a98002be7c1b4 -- backends/ebpf/psa; $B
+          $T fail xdp head test.PassToKernelStackTest
+      - name: PassToKernelStackTest must fail without each check
+        if: matrix.code == 'redirect' && matrix.hook == 'tc' && matrix.mode == 'head'
+        run: |
+          cp $P /tmp/p.cpp
+          echo "== no EtherType check"; sed -i 's/ebpf_eth->h_proto == skb->protocol && //' $P
+          if cmp -s $P /tmp/p.cpp; then exit 1; fi; $B; $T fail tc head test.PassToKernelStackTest
+          cp /tmp/p.cpp $P
+          echo "== no MAC check"; sed -i 's/load_dword(ebpf_eth, 0) >> 16 == ebpf_origDstMac) /1) /' $P
+          if cmp -s $P /tmp/p.cpp; then exit 1; fi; $B; $T fail tc head test.PassToKernelStackTest
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - run: |
+          pip install -q clang-format==18.1.8 black==26.10.1 isort==5.13.2
+          for r in 497dab2ad111a1a6815390779db27908fdd57126 20579fca7d619f5dbe392e426cd0d53d634d11b4 a7d876f0c576f4d047d545e1fd7c2454941ee176; do
+            git checkout -q $r
+            clang-format --dry-run -Werror backends/ebpf/psa/ebpfPipeline.{cpp,h} backends/ebpf/psa/ebpfPsaDeparser.cpp backends/ebpf/psa/ebpfPsaGen.cpp
+            black --check backends/ebpf/tests/ptf/test.py; isort --check backends/ebpf/tests/ptf/test.py
+          done
