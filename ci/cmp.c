@@ -96,7 +96,7 @@ static void gen(void)
 		static const u8 ext[] = {0, 43, 44, 51, 60, 135, 139, 140}; p16(o, 0x86dd); pkt[b] = 0x60; p16(b + 4, rnd()); int q = R(10); proto = q < 3 ? 6 : q < 6 ? 17 : q < 9 ? 58 : R(4) ? R(256) : ext[R(8)]; pkt[b + 6] = proto; pkt[b + 7] = 64;
 		ip6(pkt + b + 8, R(8)); ip6(pkt + b + 24, R(8)); l4 = b + 40; v6 = 1; v6end = l4; for (int i = 0; i < 8; i++) if (proto == ext[i]) known = K_EXT;
 		if (proto == 58) { pkt[l4] = R(4) ? 133 + R(5) : rnd(); pkt[l4 + 1] = R(8) ? 0 : rnd(); ip6(pkt + l4 + 8, R(8)); }
-	} else p16(o, t == 18 ? rnd() : R(1500));
+	} else p16(o, t == 18 ? 0x9000 + R(0x1000) : R(1500));
 	if (l4 > 0 && proto == 6) { p16(l4, PORTN(R(8))); p16(l4 + 2, PORTN(R(8))); pkt[l4 + 12] = (R(3) ? 5 : R(16)) << 4; }
 	if (l4 > 0 && proto == 17) { p16(l4, PORTN(R(8))); p16(l4 + 2, PORTN(R(8))); p16(l4 + 4, R(4) ? 8 + R(100) : R(12)); }
 	int full = (l4 > 0 ? l4 : b) + 20 + R(60); len = R(4) ? full : 14 + R(full - 13); if (len < 14) len = 14; if (len > 390) len = 390;

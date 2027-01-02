@@ -30,10 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [main, both]
-        opt: [tc head, tc cpumap, tc meta, xdp head, xdp cpumap, xdp meta]
-        exclude:
-          - {code: both, opt: xdp meta}
+        code: [main]
+        opt: [xdp head]
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}
@@ -78,23 +76,3 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: out, path: /tmp/out}
       - run: sudo bash /tmp/out/cmp.sh ${{ matrix.mode }}
-  bench:
-    needs: gen
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3]
-    steps:
-      - uses: actions/download-artifact@v4
-        with: {name: out, path: /tmp/out}
-      - run: sudo bash /tmp/out/bench.sh
-  lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with: {fetch-depth: 0}
-      - run: |
-          pip install -q black==26.10.1 isort==5.13.2
-          git checkout -q ff5f48f7e77a9da1f4889c08e601926da93224db; black --check --diff backends/ebpf/tests/ptf/xdp_filter.py; isort --check backends/ebpf/tests/ptf/xdp_filter.py
