@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "wide-constants-review-ci"
+
+on:
+  push:
+    branches: [wide-constants-review-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IMAGE_TYPE: test
+      CMAKE_UNITY_BUILD: "ON"
+      BUILD_GENERATOR: Ninja
+      ENABLE_GTESTS: "OFF"
+      ENABLE_BMV2: "OFF"
+      ENABLE_DPDK: "OFF"
+      ENABLE_P4TC: "OFF"
+      ENABLE_P4FMT: "OFF"
+      ENABLE_P4C_GRAPHS: "OFF"
+      ENABLE_TEST_TOOLS: "OFF"
+      ENABLE_TOFINO: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build
+        run: tools/ci-build.sh
+      - name: eBPF and uBPF tests
+        run: sudo -E env PATH="$PATH" uv run ctest --output-on-failure --no-tests=error -j4 -R "bpf"
+        working-directory: ./build
