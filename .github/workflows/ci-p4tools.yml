@@ -6,7 +6,7 @@ name: "test-tools"
 
 on:
   push:
-    branches: [main]
+    branches: [testgen-hit-review-ci]
   pull_request:
     branches: [main]
   merge_group:
