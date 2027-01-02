@@ -6,9 +6,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <sstream>
-
-#include "test/gtest/helpers.h"
 
 #include "backends/p4tools/modules/testgen/lib/test_framework.h"
 #include "backends/p4tools/modules/testgen/options.h"
@@ -27,63 +24,6 @@ using testing::Not;
 namespace {
 
 class P4TestgenControlPlaneFilterTest : public P4TestgenBmv2Test {};
-
-std::string generateTestProgram(const char *ingressBlock) {
-    std::stringstream templateString;
-    templateString << R"p4(
-header ethernet_t {
-    bit<48> dst_addr;
-    bit<48> src_addr;
-    bit<16> ether_type;
-}
-
-struct Headers {
-  ethernet_t eth_hdr;
-}
-
-struct Metadata {  }
-parser parse(packet_in pkt, out Headers hdr, inout Metadata m, inout standard_metadata_t sm) {
-  state start {
-      pkt.extract(hdr.eth_hdr);
-      transition accept;
-  }
-}
-control ingress(inout Headers hdr, inout Metadata meta, inout standard_metadata_t sm) {)p4"
-                   << ingressBlock << R"p4(
-}
-control egress(inout Headers hdr, inout Metadata meta, inout standard_metadata_t sm) {
-  apply {}
-}
-control deparse(packet_out pkt, in Headers hdr) {
-  apply {
-    pkt.emit(hdr.eth_hdr);
-  }
-}
-control verifyChecksum(inout Headers hdr, inout Metadata meta) {
-  apply {}
-}
-control computeChecksum(inout Headers hdr, inout Metadata meta) {
-  apply {}
-}
-V1Switch(parse(), verifyChecksum(), ingress(), egress(), computeChecksum(), deparse()) main;
-)p4";
-    return P4_SOURCE(P4Headers::V1MODEL, templateString.str().c_str());
-}
-
-P4Testgen::TestgenOptions &generateDefaultApiTestTestgenOptions() {
-    auto &testgenOptions = P4Testgen::TestgenOptions::get();
-    testgenOptions.testBackend = "PROTOBUF_IR"_cs;
-    testgenOptions.testBaseName = "dummy"_cs;
-    testgenOptions.target = "bmv2"_cs;
-    testgenOptions.arch = "v1model"_cs;
-    testgenOptions.seed = 1;
-    testgenOptions.maxTests = 0;
-    // Create a bespoke packet for the Ethernet extract call.
-    constexpr int kEthHdrBitSize = 112;
-    testgenOptions.minPktSize = kEthHdrBitSize;
-    testgenOptions.maxPktSize = kEthHdrBitSize;
-    return testgenOptions;
-}
 
 TEST_F(P4TestgenControlPlaneFilterTest, GeneratesCorrectTests) {
     auto source = generateTestProgram(R"(

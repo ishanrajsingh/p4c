@@ -7,6 +7,11 @@
 #ifndef BACKENDS_P4TOOLS_MODULES_TESTGEN_TARGETS_BMV2_TEST_GTEST_UTILS_H_
 #define BACKENDS_P4TOOLS_MODULES_TESTGEN_TARGETS_BMV2_TEST_GTEST_UTILS_H_
 
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "backends/p4tools/modules/testgen/options.h"
 #include "backends/p4tools/modules/testgen/test/gtest_utils.h"
 #include "backends/p4tools/modules/testgen/test/small-step/util.h"
 
@@ -29,6 +34,13 @@ class P4TestgenBmv2Test : public P4TestgenTest {
 /// Creates a test case with the @hdrFields for stepping on an @expr.
 std::optional<const P4ToolsTestCase> createBmv2V1modelSmallStepExprTest(
     const std::string &hdrFields, const std::string &expr);
+
+/// @returns a v1model program, which parses an Ethernet header and has @param ingressBlock as the
+/// body of its ingress control.
+std::string generateTestProgram(const std::string &ingressBlock);
+
+/// Sets the options to generate Protobuf IR tests with a packet that only fits the Ethernet header.
+P4Testgen::TestgenOptions &generateDefaultApiTestTestgenOptions();
 
 class Bmv2SmallStepTest : public SmallStepTest {
     std::unique_ptr<AutoCompileContext> compileContext;

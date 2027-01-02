@@ -169,6 +169,7 @@ The option `--pattern` restricts the generated tests to paths which reach partic
 | `ingress.t(hit)` | Hit an entry of the table `ingress.t`. |
 | `!ingress.t(hit)` | Never hit an entry of the table `ingress.t`. |
 | `ingress.t(hit);ingress.u` | First hit an entry of `ingress.t`, then apply `ingress.u`. |
+| `ingress.t(hit);ingress.t(hit)` | Apply `ingress.t` several times and hit an entry at least twice. |
 | `ingress.t(hit)+ingress.u(hit)` | Hit an entry of `ingress.t` or `ingress.u`. |
 
 An action name can not distinguish a hit from a miss if a table also uses the action as its default action. Use `(hit)` in this case.

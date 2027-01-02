@@ -300,7 +300,7 @@ TEST_F(P4CReachability, testParserValueSet) {
     ASSERT_TRUE(!dcg->isReachable(parseTrill, ethtypeKinds));
 }
 
-bool listEqu(std::list<const IR::Node *> &left, std::list<const IR::Node *> right) {
+bool listEqu(std::list<P4Tools::PatternVertex> &left, std::list<P4Tools::PatternVertex> right) {
     if (left.size() != right.size()) {
         return false;
     }

@@ -114,6 +114,10 @@ void SmallStepEvaluator::renginePostprocessingTable(
     });
 }
 
+bool SmallStepEvaluator::matchesPattern(const ExecutionState &state) const {
+    return reachabilityEngine == nullptr || state.getReachabilityEngineState()->isEmpty();
+}
+
 SmallStepEvaluator::REngineType SmallStepEvaluator::renginePreprocessing(
     SmallStepEvaluator &stepper, const ExecutionState &nextState, const IR::Node *node) {
     ReachabilityResult rresult = std::make_pair(true, nullptr);
