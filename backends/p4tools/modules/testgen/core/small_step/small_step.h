@@ -87,6 +87,10 @@ class SmallStepEvaluator {
  public:
     Result step(ExecutionState &state);
 
+    /// @returns true if the path which led to @param state reached everything that the user's
+    /// pattern requires.
+    [[nodiscard]] bool matchesPattern(const ExecutionState &state) const;
+
     SmallStepEvaluator(AbstractSolver &solver, const ProgramInfo &programInfo);
 };
 

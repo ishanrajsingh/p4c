@@ -1,7 +1,9 @@
 #ifndef BACKENDS_P4TOOLS_COMMON_COMPILER_REACHABILITY_H_
 #define BACKENDS_P4TOOLS_COMMON_COMPILER_REACHABILITY_H_
 
+#include <cstddef>
 #include <list>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -119,10 +121,14 @@ class P4ProgramDCGCreator : public Inspector, private P4::ResolutionContext {
     void addEdge(DCGVertexType vertex, const IR::ID &vertexName = IR::ID());
 };
 
+/// A node of the user's pattern and its position in the pattern. The position distinguishes the
+/// occurrences of a node, which appears several times, such as in "t(hit);t(hit)".
+using PatternVertex = std::pair<size_t, DCGVertexType>;
+
 /// The main data for reachability engine.
 class ReachabilityEngineState {
     DCGVertexType prevNode = nullptr;
-    std::list<DCGVertexType> state;
+    std::list<PatternVertex> state;
 
  public:
     /// Gets initial state.
@@ -130,14 +136,14 @@ class ReachabilityEngineState {
     /// Copies a state.
     ReachabilityEngineState *copy();
     /// Gets current state.
-    std::list<DCGVertexType> getState();
+    std::list<PatternVertex> getState();
     /// Sets current state.
-    void setState(const std::list<DCGVertexType> &);
+    void setState(const std::list<PatternVertex> &);
     /// Gets previous node.
     DCGVertexType getPrevNode();
     /// Sets previous node.
     void setPrevNode(DCGVertexType);
-    /// Retuns true if state is empty.
+    /// Returns true if state is empty, which means that nothing is left to reach.
     bool isEmpty();
     /// Clears state.
     void clear();
@@ -165,11 +171,11 @@ using ReachabilityResult = std::pair<bool, const IR::Expression *>;
 class ReachabilityEngine {
     const NodesCallGraph &dcg;
     const ReachabilityHashType &hash;
-    std::unordered_map<DCGVertexType, std::list<DCGVertexType>> userTransitions;
+    std::map<PatternVertex, std::list<PatternVertex>> userTransitions;
     std::unordered_map<DCGVertexType, const IR::Expression *> conditions;
     std::unordered_set<DCGVertexType> forbiddenVertexes;
     /// Tables, which must hit an entry before the engine moves past them.
-    std::unordered_set<DCGVertexType> requiredHits;
+    std::set<PatternVertex> requiredHits;
     /// Tables, which must never hit an entry.
     std::unordered_set<DCGVertexType> forbiddenHits;
 
@@ -198,11 +204,11 @@ class ReachabilityEngine {
     /// Translates current annotation into set of the parent nodes.
     void annotationToStatements(DCGVertexType node, std::unordered_set<DCGVertexType> &s);
     /// Adds transition to engine control flow graph.
-    void addTransition(DCGVertexType, const std::unordered_set<DCGVertexType> &);
+    void addTransition(const PatternVertex &, const std::list<PatternVertex> &);
     /// Translates string into the corresponding nodes.
     std::unordered_set<DCGVertexType> getName(std::string name);
     /// Translates string into the tables with this name.
-    std::unordered_set<DCGVertexType> getTables(std::string name) const;
+    std::unordered_set<DCGVertexType> getTables(const std::string &name) const;
     /// Gets a user's condition from a node.
     const IR::Expression *getCondition(DCGVertexType);
     /// Adds user's condition the a node.

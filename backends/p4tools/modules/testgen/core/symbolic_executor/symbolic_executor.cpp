@@ -49,6 +49,12 @@ void SymbolicExecutor::run(const Callback &callBack) {
 
 bool SymbolicExecutor::handleTerminalState(const Callback &callback,
                                            const ExecutionState &terminalState) {
+    // The path ended before it reached everything that the user's pattern requires, for example,
+    // because the parser rejected the packet.
+    if (!evaluator.matchesPattern(terminalState)) {
+        return false;
+    }
+
     // Check the solver for satisfiability. If it times out or reports non-satisfiability, issue
     // a warning and continue on a different path.
     auto solverResult = solver.checkSat(terminalState.getPathConstraint());

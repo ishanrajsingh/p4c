@@ -43,6 +43,10 @@ bool P4ProgramDCGCreator::preorder(const IR::Annotation *annotation) {
         }
     }
     addEdge(annotation, name);
+    if (name.name.startsWith(".")) {
+        // The control plane name of a global name does not contain the leading dot.
+        dcg->addToHash(annotation, IR::ID(name.name.substr(1)));
+    }
     return annotation != nullptr;
 }
 
@@ -310,8 +314,9 @@ bool P4ProgramDCGCreator::preorder(const IR::SelectExpression *selectExpression)
 
 bool P4ProgramDCGCreator::preorder(const IR::IfStatement *ifStatement) {
     addEdge(ifStatement);
-    auto storedSet = prev;
     visit(ifStatement->condition);
+    // Both branches follow the condition, which may apply a table.
+    auto storedSet = prev;
     visit(ifStatement->ifTrue);
     auto next = prev;
     if (ifStatement->ifFalse != nullptr) {
@@ -366,7 +371,7 @@ void P4ProgramDCGCreator::addEdge(DCGVertexType vertex, const IR::ID &vertexName
 ReachabilityEngineState *ReachabilityEngineState::getInitial() {
     auto *newState = new ReachabilityEngineState();
     newState->prevNode = nullptr;
-    newState->state.push_back(nullptr);
+    newState->state.emplace_back(0, nullptr);
     return newState;
 }
 
@@ -377,9 +382,9 @@ ReachabilityEngineState *ReachabilityEngineState::copy() {
     return newState;
 }
 
-std::list<DCGVertexType> ReachabilityEngineState::getState() { return state; }
+std::list<PatternVertex> ReachabilityEngineState::getState() { return state; }
 
-void ReachabilityEngineState::setState(const std::list<DCGVertexType> &ls) { state = ls; }
+void ReachabilityEngineState::setState(const std::list<PatternVertex> &ls) { state = ls; }
 
 DCGVertexType ReachabilityEngineState::getPrevNode() { return prevNode; }
 
@@ -408,15 +413,28 @@ ReachabilityEngine::ReachabilityEngine(const NodesCallGraph &dcg,
                                        std::string reachabilityExpression,
                                        bool eliminateAnnotations)
     : dcg(dcg), hash(dcg.getHash()) {
-    std::list<DCGVertexType> start;
-    start.push_back(nullptr);
+    std::list<PatternVertex> start;
+    start.emplace_back(0, nullptr);
     size_t i = 0;
     size_t j = 0;
+    size_t position = 0;
     reachabilityExpression += ";";
     while ((i = reachabilityExpression.find(';')) != std::string::npos) {
         auto addSubExpr = reachabilityExpression.substr(0, i);
         addSubExpr += "+";
-        std::list<DCGVertexType> newStart;
+        std::list<PatternVertex> newStart;
+        ++position;
+        // Adds the nodes as alternatives for the current position.
+        auto addAlternatives = [&](const std::unordered_set<DCGVertexType> &nodes) {
+            std::list<PatternVertex> vertices;
+            for (const auto *node : nodes) {
+                vertices.emplace_back(position, node);
+            }
+            for (const auto &l : start) {
+                addTransition(l, vertices);
+            }
+            newStart.insert(newStart.end(), vertices.begin(), vertices.end());
+        };
         while ((j = addSubExpr.find('+')) != std::string::npos) {
             auto dotSubExpr = addSubExpr.substr(0, j);
             while (dotSubExpr[0] == ' ') {
@@ -432,11 +450,10 @@ ReachabilityEngine::ReachabilityEngine(const NodesCallGraph &dcg,
                     forbiddenHits.insert(tables.begin(), tables.end());
                     newStart.insert(newStart.end(), start.begin(), start.end());
                 } else {
-                    requiredHits.insert(tables.begin(), tables.end());
-                    for (const auto *l : start) {
-                        addTransition(l, tables);
+                    for (const auto *table : tables) {
+                        requiredHits.emplace(position, table);
                     }
-                    newStart.insert(newStart.end(), tables.begin(), tables.end());
+                    addAlternatives(tables);
                 }
                 addSubExpr = addSubExpr.substr(j + 1);
                 continue;
@@ -457,10 +474,7 @@ ReachabilityEngine::ReachabilityEngine(const NodesCallGraph &dcg,
                 forbiddenVertexes.insert(currentNames.begin(), currentNames.end());
                 newStart.insert(newStart.end(), start.begin(), start.end());
             } else {
-                for (const auto *l : start) {
-                    addTransition(l, currentNames);
-                }
-                newStart.insert(newStart.end(), currentNames.begin(), currentNames.end());
+                addAlternatives(currentNames);
             }
             addSubExpr = addSubExpr.substr(j + 1);
         }
@@ -492,18 +506,10 @@ void ReachabilityEngine::annotationToStatements(DCGVertexType node,
     }
 }
 
-void ReachabilityEngine::addTransition(DCGVertexType left,
-                                       const std::unordered_set<DCGVertexType> &rightSet) {
-    for (const auto *right : rightSet) {
-        auto i = userTransitions.find(left);
-        if (i == userTransitions.end()) {
-            std::list<DCGVertexType> l;
-            l.push_back(right);
-            userTransitions.emplace(left, l);
-        } else {
-            i->second.push_back(right);
-        }
-    }
+void ReachabilityEngine::addTransition(const PatternVertex &left,
+                                       const std::list<PatternVertex> &rightList) {
+    auto &transitions = userTransitions[left];
+    transitions.insert(transitions.end(), rightList.begin(), rightList.end());
 }
 
 const IR::Expression *ReachabilityEngine::addCondition(const IR::Expression *prev,
@@ -527,12 +533,15 @@ std::unordered_set<DCGVertexType> ReachabilityEngine::getName(std::string name) 
     while ((n = name.find(" ")) != std::string::npos) {
         name.erase(n, 1);
     }
+    const auto originalName = name;
     auto i = hash.find(name);
     if (i == hash.end()) {
         name += "_table";
         i = hash.find(name);
     }
-    BUG_CHECK(i != hash.end(), "Can't find name %1% in hash of the program", name);
+    if (i == hash.end()) {
+        FATAL_ERROR("--pattern: Can't find %1% in the program.", originalName);
+    }
     if (params.length() != 0U) {
         // Add condition to a point.
         const auto *expr = stringToNode(params);
@@ -548,24 +557,28 @@ std::unordered_set<DCGVertexType> ReachabilityEngine::getName(std::string name) 
     return i->second;
 }
 
-std::unordered_set<DCGVertexType> ReachabilityEngine::getTables(std::string name) const {
+std::unordered_set<DCGVertexType> ReachabilityEngine::getTables(const std::string &name) const {
     std::unordered_set<DCGVertexType> tables;
-    if (auto it = hash.find(name); it != hash.end()) {
+    // A leading dot is not part of the control plane name.
+    const auto controlPlaneName = name.starts_with('.') ? name.substr(1) : name;
+    if (auto it = hash.find(controlPlaneName); it != hash.end()) {
         for (const auto *node : it->second) {
             // The control plane name of a table is stored with its annotation. The table is the
             // node which leads to the annotation.
             const auto *callers = node->is<IR::Annotation>() ? dcg.getCallers(node) : nullptr;
             for (const auto *candidate :
                  callers != nullptr ? *callers : std::vector<DCGVertexType>{node}) {
-                const auto *table = candidate->to<IR::P4Table>();
                 // The hash also resolves prefixes of a name.
-                if (table != nullptr && (table->controlPlaneName() == name || table == node)) {
+                const auto *table = candidate->to<IR::P4Table>();
+                if (table != nullptr && table->controlPlaneName() == controlPlaneName) {
                     tables.insert(table);
                 }
             }
         }
     }
-    BUG_CHECK(!tables.empty(), "Can't find table %1% in hash of the program", name);
+    if (tables.empty()) {
+        FATAL_ERROR("--pattern: Can't find table %1% in the program.", name);
+    }
     return tables;
 }
 
@@ -584,35 +597,39 @@ bool ReachabilityEngine::applyTable(ReachabilityEngineState *state, const IR::P4
     }
 
     const auto currentState = state->getState();
-    auto it = std::find_if(currentState.begin(), currentState.end(), [&](DCGVertexType node) {
-        return requiredHits.count(node) != 0U && isAppliedTable(node);
-    });
+    auto isAwaitedHit = [&](const PatternVertex &vertex) {
+        return requiredHits.count(vertex) != 0U && isAppliedTable(vertex.second);
+    };
+    auto it = std::find_if(currentState.begin(), currentState.end(), isAwaitedHit);
     if (it == currentState.end()) {
         // The pattern is not waiting for this table.
         return true;
     }
-    const auto *vertex = *it;
+    const auto *tableNode = it->second;
+    // The table can be hit later on if it is applied again.
+    const auto *callees = dcg.getCallees(tableNode);
+    const bool isAppliedAgain =
+        callees != nullptr &&
+        std::any_of(callees->begin(), callees->end(),
+                    [&](DCGVertexType callee) { return dcg.isReachable(callee, tableNode); });
 
-    std::list<DCGVertexType> newState;
-    if (hit.value_or(false)) {
-        auto transitions = userTransitions.find(vertex);
-        if (transitions == userTransitions.end()) {
-            // The whole pattern was matched.
-            state->clear();
-            return true;
-        }
-        newState = transitions->second;
-    } else if (const auto *callees = dcg.getCallees(vertex)) {
-        // The table can still be hit later on if it is applied again.
-        if (std::any_of(callees->begin(), callees->end(),
-                        [&](DCGVertexType callee) { return dcg.isReachable(callee, vertex); })) {
+    std::list<PatternVertex> newState;
+    for (const auto &vertex : currentState) {
+        if (!isAwaitedHit(vertex)) {
+            // Keep the alternatives, which can still be reached.
+            if (dcg.isReachable(tableNode, vertex.second)) {
+                newState.push_back(vertex);
+            }
+        } else if (hit.value_or(false)) {
+            auto transitions = userTransitions.find(vertex);
+            if (transitions == userTransitions.end()) {
+                // The whole pattern was matched.
+                state->clear();
+                return true;
+            }
+            newState.insert(newState.end(), transitions->second.begin(), transitions->second.end());
+        } else if (isAppliedAgain) {
             newState.push_back(vertex);
-        }
-    }
-    // Keep the alternatives, which can still be reached.
-    for (const auto *node : currentState) {
-        if (node != vertex && dcg.isReachable(vertex, node)) {
-            newState.push_back(node);
         }
     }
     state->setState(newState);
@@ -637,10 +654,10 @@ ReachabilityResult ReachabilityEngine::next(ReachabilityEngineState *state, DCGV
         return std::make_pair(false, nullptr);
     }
     const IR::Expression *expr = nullptr;
-    std::list<DCGVertexType> newState;
-    std::list<DCGVertexType> currentState = state->getState();
-    for (const auto *i : currentState) {
-        if (i == nullptr) {
+    std::list<PatternVertex> newState;
+    std::list<PatternVertex> currentState = state->getState();
+    for (const auto &i : currentState) {
+        if (i.second == nullptr) {
             // Start from intial.
             auto j = userTransitions.find(i);
             if (j == userTransitions.end()) {
@@ -648,37 +665,37 @@ ReachabilityResult ReachabilityEngine::next(ReachabilityEngineState *state, DCGV
                 state->clear();
                 return std::make_pair(true, nullptr);
             }
-            for (const auto *k : j->second) {
-                if (next == k && requiredHits.count(k) == 0U) {
+            for (const auto &k : j->second) {
+                if (next == k.second && requiredHits.count(k) == 0U) {
                     // Checking next states.
                     auto m = userTransitions.find(k);
                     if (m == userTransitions.end()) {
                         // No next state found.
                         state->clear();
-                        return std::make_pair(true, getCondition(k));
+                        return std::make_pair(true, getCondition(k.second));
                     }
-                    for (const auto *n : m->second) {
-                        expr = addCondition(expr, n);
+                    for (const auto &n : m->second) {
+                        expr = addCondition(expr, n.second);
                         newState.push_back(n);
                     }
-                } else if (dcg.isReachable(next, k)) {
-                    expr = addCondition(expr, k);
+                } else if (dcg.isReachable(next, k.second)) {
+                    expr = addCondition(expr, k.second);
                     newState.push_back(k);
                 }
             }
-        } else if (i == next && requiredHits.count(i) == 0U) {
+        } else if (i.second == next && requiredHits.count(i) == 0U) {
             auto m = userTransitions.find(i);
             if (m == userTransitions.end()) {
                 // No next state found.
                 state->clear();
-                return std::make_pair(true, getCondition(i));
+                return std::make_pair(true, getCondition(i.second));
             }
-            for (const auto *n : m->second) {
-                expr = addCondition(expr, n);
+            for (const auto &n : m->second) {
+                expr = addCondition(expr, n.second);
                 newState.push_back(n);
             }
-        } else if (dcg.isReachable(next, i)) {
-            expr = addCondition(expr, i);
+        } else if (dcg.isReachable(next, i.second)) {
+            expr = addCondition(expr, i.second);
             newState.push_back(i);
         }
     }
