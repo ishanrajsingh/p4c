@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+name: "xdp-filter-review-ci"
+on:
+  push:
+    branches: [xdp-filter-review-ci]
+permissions:
+  contents: read
+env:
+  IMAGE_TYPE: test
+  CMAKE_UNITY_BUILD: "ON"
+  INSTALL_PTF_EBPF_DEPENDENCIES: "ON"
+  BUILD_GENERATOR: Ninja
+  ENABLE_GTESTS: "OFF"
+  ENABLE_BMV2: "OFF"
+  ENABLE_UBPF: "OFF"
+  ENABLE_DPDK: "OFF"
+  ENABLE_P4TC: "OFF"
+  ENABLE_P4FMT: "OFF"
+  ENABLE_P4TEST: "OFF"
+  ENABLE_P4C_GRAPHS: "OFF"
+  ENABLE_TEST_TOOLS: "OFF"
+  ENABLE_TOFINO: "OFF"
+  VX: 6ffc30dcf2f80cde5492188adf747c6b7d5fd6d2
+  VXB: af07dd67c6f56beac153b131b129fb64e2e66e19
+jobs:
+  ptf:
+    name: ptf ${{ matrix.code }} ${{ matrix.opt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [main, both]
+        opt: [tc head, tc cpumap, tc meta, xdp head, xdp cpumap, xdp meta]
+        exclude:
+          - {code: both, opt: xdp meta}
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - name: Check out the code
+        run: |
+          cp -r ci /tmp/ci; r=$VX; [ ${{ matrix.code }} = both ] && r=$VXB
+          git checkout -q $r && git submodule update --init --recursive && git log --oneline -3
+      - name: Build
+        run: tools/ci-build.sh
+      - name: xdp-filter tests
+        run: |
+          set -- ${{ matrix.opt }}
+          sudo -E env PATH="$PATH" uv run ./test.sh --bpf-hook=$1 --xdp2tc=$2 xdp_filter
+        working-directory: ./backends/ebpf/tests
+      - name: The tests must fail for a broken filter
+        if: matrix.code == 'main' && (matrix.opt == 'tc meta' || matrix.opt == 'xdp head')
+        run: /tmp/ci/mut.sh ${{ matrix.opt }}
+  gen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0, submodules: recursive}
+      - uses: actions/checkout@v7
+        with: {repository: xdp-project/xdp-tools, ref: c6ce277c4e5377577ed1dab21679f8a8046d25ee, path: xdp-tools}
+      - run: cp -r ci /tmp/ci
+      - name: Build
+        run: tools/ci-build.sh
+      - run: sudo apt-get install -qy clang-18 llvm-18 libbpf-dev libelf-dev libzstd-dev zlib1g-dev libc6-dev-i386
+      - run: /tmp/ci/gen.sh
+      - run: cp /tmp/ci/*.sh /tmp/out/
+      - uses: actions/upload-artifact@v4
+        with: {name: out, path: /tmp/out}
+  cmp:
+    needs: gen
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [alw, dny]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: out, path: /tmp/out}
+      - run: sudo bash /tmp/out/cmp.sh ${{ matrix.mode }}
+  bench:
+    needs: gen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: out, path: /tmp/out}
+      - run: sudo bash /tmp/out/bench.sh
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - run: |
+          pip install -q black==26.10.1 isort==5.13.2
+          git checkout -q ff5f48f7e77a9da1f4889c08e601926da93224db; black --check --diff backends/ebpf/tests/ptf/xdp_filter.py; isort --check backends/ebpf/tests/ptf/xdp_filter.py
