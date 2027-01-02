@@ -109,6 +109,33 @@ def build_meter_value(pir, cir, pbs, cbs, pbs_left, cbs_left, add_spin_lock=True
     return "".join(meter_value)
 
 
+def verify_older_timestamp(test, name):
+    """
+    Send a packet with an older timestamp than the last update of the Meter. This happens when
+    another CPU takes its timestamp later, but updates the Meter first.
+    The buckets are empty and must not be refilled, so the packet has to be dropped.
+    """
+    # The Meter uses bpf_ktime_get_ns(), which reads the monotonic clock.
+    meter_value = build_meter_value(
+        pir=250000,
+        cir=250000,
+        pbs=2500,
+        pbs_left=0,
+        cbs=2500,
+        cbs_left=0,
+        updated=time.clock_gettime_ns(time.CLOCK_MONOTONIC) + 60 * 10**9,
+    )
+    test.update_map(name=name, key="hex 00", value="hex " + meter_value)
+    testutils.send_packet(test, PORT0, testutils.simple_ip_packet())
+    testutils.verify_no_other_packets(test)
+    test.verify_map_entry(
+        name=name,
+        key="hex 00",
+        expected_value=meter_value,
+        mask=get_meter_value_mask(),
+    )
+
+
 class MeterPSATest(P4EbpfTest):
     """
     Test Meter used in control block. Type BYTES.
@@ -139,6 +166,8 @@ class MeterPSATest(P4EbpfTest):
             mask=get_meter_value_mask(),
         )
 
+        verify_older_timestamp(self, "ingress_meter1")
+
 
 class MeterColorAwarePSATest(P4EbpfTest):
     """
@@ -167,46 +196,7 @@ class MeterColorAwarePSATest(P4EbpfTest):
             mask=get_meter_value_mask(),
         )
 
-
-class MeterOlderTimestampPSATest(P4EbpfTest):
-    """
-    Test a packet with an older timestamp than the last update of the Meter. This happens when
-    another CPU takes its timestamp later, but updates the Meter first.
-    The buckets are empty and must not be refilled, so the packet has to be dropped.
-    """
-
-    p4_file_path = PSA_PROGRAMS / "meters.p4"
-
-    def runTest(self):
-        pkt = testutils.simple_ip_packet()
-        # The Meter uses bpf_ktime_get_ns(), which reads the monotonic clock.
-        meter_value = build_meter_value(
-            pir=250000,
-            cir=250000,
-            pbs=2500,
-            pbs_left=0,
-            cbs=2500,
-            cbs_left=0,
-            updated=time.clock_gettime_ns(time.CLOCK_MONOTONIC) + 60 * 10**9,
-        )
-        self.update_map(name="ingress_meter1", key="hex 00", value="hex " + meter_value)
-
-        testutils.send_packet(self, PORT0, pkt)
-        testutils.verify_no_other_packets(self)
-        self.verify_map_entry(
-            name="ingress_meter1",
-            key="hex 00",
-            expected_value=meter_value,
-            mask=get_meter_value_mask(),
-        )
-
-
-class MeterColorAwareOlderTimestampPSATest(MeterOlderTimestampPSATest):
-    """
-    The same test for a color-aware Meter.
-    """
-
-    p4_file_path = PSA_PROGRAMS / "meters-color-aware.p4"
+        verify_older_timestamp(self, "ingress_meter1")
 
 
 class MeterActionPSATest(P4EbpfTest):
