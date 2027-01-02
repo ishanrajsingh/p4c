@@ -54,6 +54,9 @@ control pipe(inout Headers_t headers, inout metadata meta, inout standard_metada
     action change_etherType() {
         // set etherType to IPv6. Just to show that metadata works.
         headers.ethernet.etherType = 0x86DD;
+        // Assigning some bits of a field wider than 32 bits must not change its other bits.
+        headers.ethernet.dstAddr[31:24] = 0xAB;
+        headers.ethernet.srcAddr[31:0] = 0xCDCDCDCD;
     }
 
     table meta_based_tbl {

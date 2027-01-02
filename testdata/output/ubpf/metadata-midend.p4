@@ -42,6 +42,8 @@ control pipe(inout Headers_t headers, inout metadata meta, inout standard_metada
     }
     @name("pipe.change_etherType") action change_etherType() {
         headers.ethernet.etherType = 16w0x86dd;
+        headers.ethernet.dstAddr = headers.ethernet.dstAddr & ~48w0xff000000 | (bit<48>)8w0xab << 24 & 48w0xff000000;
+        headers.ethernet.srcAddr = headers.ethernet.srcAddr & ~48w0xffffffff | (bit<48>)32w0xcdcdcdcd << 0 & 48w0xffffffff;
     }
     @name("pipe.meta_based_tbl") table meta_based_tbl_0 {
         key = {
