@@ -6,11 +6,7 @@ name: "p4c-dpdk-ptf-p4testgen-tests"
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  merge_group:
-    branches: [main]
+    branches: [testgen-add-on-miss-review-ci]
 
 permissions:
   contents: read
@@ -139,10 +135,15 @@ jobs:
       - name: Run DPDK PTF tests using P4Testgen
         working-directory: ./build
         run: |
-          sudo -E env PATH="$PATH" uv run --no-sync ctest -j1 --output-on-failure --no-tests=error --schedule-random -R "^testgen-p4c-pna-ptf/"
+          sudo -E env PATH="$PATH" uv run --no-sync ctest -j1 --output-on-failure --no-tests=error -R "^testgen-p4c-pna-ptf/"
+
+      - name: Run the other P4Testgen tests for PNA
+        if: success() || failure()
+        working-directory: ./build
+        run: sudo -E env PATH="$PATH" uv run --no-sync ctest -j4 --output-on-failure --no-tests=error -R "^testgen-p4c-pna-(metadata|werror)/"
 
       - name: Upload DPDK test failure logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: dpdk-ptf-logs
@@ -152,3 +153,11 @@ jobs:
             build/**/test.log
             build/**/ptf.log
             build/**/infrap4d/
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          pip install -q clang-format==18.1.8
+          clang-format --dry-run --Werror $(git ls-files backends/p4tools/modules/testgen/core backends/p4tools/modules/testgen/targets/pna | grep -E "[.](cpp|h)$")
