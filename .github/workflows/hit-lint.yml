@@ -1,0 +1,13 @@
+name: hit-lint
+on:
+  push:
+    branches: [testgen-hit-review-lint]
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          pip install -q clang-format==18.1.8
+          git ls-files backends/p4tools | grep -E "[.](cpp|h)$" | xargs clang-format -i
+          git diff --exit-code
