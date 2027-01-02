@@ -83,7 +83,8 @@ std::optional<ExecutionStateReference> GreedyNodeSelection::pickSuccessor(StepRe
 
 void GreedyNodeSelection::runImpl(const Callback &callBack,
                                   ExecutionStateReference executionState) {
-    while (true) {
+    // Stop at the first error, because the other branches cannot be evaluated after it.
+    while (errorCount() == 0) {
         try {
             if (executionState.get().isTerminal()) {
                 // We've reached the end of the program. Call back and (if desired) end execution.

@@ -7,6 +7,8 @@
 #ifndef BACKENDS_P4TOOLS_MODULES_TESTGEN_TARGETS_PNA_DPDK_TABLE_STEPPER_H_
 #define BACKENDS_P4TOOLS_MODULES_TESTGEN_TARGETS_PNA_DPDK_TABLE_STEPPER_H_
 
+#include <vector>
+
 #include "ir/ir.h"
 
 #include "backends/p4tools/modules/testgen/lib/execution_state.h"
@@ -17,6 +19,10 @@
 namespace P4::P4Tools::P4Testgen::Pna {
 
 class PnaDpdkTableStepper : public SharedPnaTableStepper {
+ protected:
+    void checkTargetProperties(
+        const std::vector<const IR::ActionListElement *> &tableActionList) override;
+
  public:
     explicit PnaDpdkTableStepper(PnaDpdkExprStepper *stepper, const IR::P4Table *table);
 };

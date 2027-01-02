@@ -41,6 +41,28 @@ if(P4TOOLS_TESTGEN_PNA_TEST_METADATA)
   include(${CMAKE_CURRENT_LIST_DIR}/PNAMetadataXfail.cmake)
 endif()
 
+# With --Werror, the warning for add-on-miss tables must end the run without an internal error.
+foreach(
+  test
+  ${P4C_SOURCE_DIR}/testdata/shared/pna/pna-add-on-miss.p4
+  ${CMAKE_CURRENT_LIST_DIR}/pna-dpdk-add_on_miss1.p4
+)
+  get_filename_component(test_name ${test} NAME)
+  add_test(
+    NAME testgen-p4c-pna-werror/${test_name}
+    COMMAND
+      p4testgen --target dpdk --arch pna --test-backend METADATA --strict --seed 1000 --max-tests 10
+      --Werror --Wdisable=unused --out-dir ${CMAKE_BINARY_DIR}/testgen/testgen-p4c-pna-werror
+      ${test}
+  )
+  set_tests_properties(
+    testgen-p4c-pna-werror/${test_name}
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION "error: .*The control plane cannot add entries to an add-on-miss table"
+      FAIL_REGULAR_EXPRESSION "P4Testgen Bug"
+  )
+endforeach()
+
 # PTF
 # TODO: The PTF test back end currently does not support packet sizes over 12000 bits, so we limit
 # the range (at least it is the case in Bmv2).

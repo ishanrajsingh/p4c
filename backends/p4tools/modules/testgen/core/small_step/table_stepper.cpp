@@ -588,6 +588,10 @@ bool TableStepper::eval() {
     const auto tableActionList = TableUtils::buildTableActionList(*table);
 
     checkTargetProperties(tableActionList);
+    // Do not evaluate the table after an error, which may also be a warning with --Werror.
+    if (errorCount() > 0) {
+        return false;
+    }
 
     // If the table key is tainted, the control plane entries do not really matter.
     // Assume that any action can be executed.
