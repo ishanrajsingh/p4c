@@ -12,6 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [fixed, main]
     env:
       IMAGE_TYPE: test
       CMAKE_UNITY_BUILD: "ON"
@@ -28,8 +32,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      - name: Take the fix out
+        if: matrix.code == 'main'
+        run: |
+          sed -i 's/if (width > 32) {/if (width > 32000) {/' backends/ebpf/codeGen.cpp
+          git diff
+          ! git diff --quiet
       - name: Build
         run: tools/ci-build.sh
+      - name: The uBPF test must fail without the fix
+        if: matrix.code == 'main'
+        run: |
+          if sudo -E env PATH="$PATH" uv run ctest --output-on-failure --no-tests=error -R "^ubpf/.*/metadata.p4"; then exit 1; fi
+        working-directory: ./build
       - name: eBPF and uBPF tests
+        if: matrix.code == 'fixed'
         run: sudo -E env PATH="$PATH" uv run ctest --output-on-failure --no-tests=error -j4 -R "bpf"
         working-directory: ./build
